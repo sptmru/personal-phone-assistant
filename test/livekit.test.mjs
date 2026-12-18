@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { DisconnectReason, ParticipantInfo_Kind } from '@livekit/protocol';
 import { SignJWT } from 'jose';
 import pg from 'pg';
@@ -48,6 +51,67 @@ test('LiveKit SIP normalization requires SIP identity and does not infer a PSTN 
   assert.equal(sipObservation(room, 'RM_1', { ...sipPeer(room, 'active'), kind: ParticipantInfo_Kind.AGENT }, false, 'poll'), undefined);
   assert.deepEqual([486, 603, 480, 503].map(sipFailure), ['busy', 'rejected', 'no_answer', 'error']);
 });
+
+test('Upgrade from migrations 001–002 preserves Retell evidence, Codex thread and an existing MCP OAuth grant',
+  { skip: !databaseUrl }, async t => {
+    const database = new URL(databaseUrl);
+    const schema = `upgrade_test_${randomUUID().replaceAll('-', '')}`;
+    const admin = new pg.Pool({ connectionString: databaseUrl });
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    database.searchParams.set('options', `-c search_path=${schema}`);
+    const store = new Store(database.href);
+    const resource = 'https://upgrade.example.test/mcp';
+    const config = readConfig({ DATABASE_URL: database.href, MCP_PUBLIC_URL: resource, MCP_OAUTH_APPROVAL_HASH: 'a'.repeat(64) });
+    const app = buildApi(store, config);
+    const client = new Client({ name: 'migration-test', version: '1' });
+    t.after(async () => {
+      await client.close();
+      await app.close();
+      await store.pool.end();
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+    });
+    const [clientId, taskId, attemptId, consultId] = Array.from({ length: 4 }, () => randomUUID());
+    const access = randomBytes(32).toString('base64url');
+    const hash = value => createHash('sha256').update(value).digest('hex');
+    const snapshot = { carrier: 'retell', voiceProfile: { id: 'legacy-profile', version: 1 }, reasoningProvider: 'codex' };
+    const transcript = [{ id: 'segment-1', speaker: 'recipient', text: 'Synthetic historical evidence.' }];
+    const result = { outcome: 'succeeded', summary: 'Synthetic historical result', evidence: [{ attemptId, segmentId: 'segment-1' }] };
+    await store.transaction(async db => {
+      for (const file of ['001_initial.sql', '002_oauth.sql']) {
+        await db.query(await readFile(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
+      }
+      await db.query('CREATE TABLE migrations (version integer PRIMARY KEY); INSERT INTO migrations VALUES (1), (2)');
+      await db.query(`INSERT INTO mcp_oauth_clients(id,metadata,approved_at) VALUES($1,'{}',now())`, [clientId]);
+      await db.query(`INSERT INTO mcp_oauth_grants(refresh_digest,access_digest,client_id,resource,scopes,access_expires_at,refresh_expires_at)
+        VALUES($1,$2,$3,$4,'{calls:read}',now()+interval '1 hour',now()+interval '1 day')`, [hash('synthetic-refresh'), hash(access), clientId, resource]);
+      await db.query(`INSERT INTO call_tasks(id,client_id,idempotency_key,request,policy,state,not_before,deadline,thread_id,result)
+        VALUES($1,$2,'prior-task',$3,$4,'finished',now(),now()+interval '1 day','synthetic-codex-thread',$5)`,
+      [taskId, `oauth:${new URL(resource).origin}:${clientId}`, request(), snapshot, result]);
+      await db.query(`INSERT INTO call_attempts(id,task_id,provider_call_id,state,outcome,ended_at,transcript,cost_cents)
+        VALUES($1,$2,'legacy-retell-call','ended','answered',now(),$3,12)`, [attemptId, taskId, JSON.stringify(transcript)]);
+      await db.query(`INSERT INTO consultations(id,attempt_id,task_id,request_key,mode,status,question,excerpt,deadline,answer)
+        VALUES($1,$2,$3,'prior-consult','blocking','completed','Synthetic historical question',$4,now(),'Synthetic historical answer')`,
+      [consultId, attemptId, taskId, JSON.stringify(transcript)]);
+    });
+    await store.migrate();
+    await store.migrate();
+    assert.deepEqual((await store.pool.query('SELECT version FROM migrations ORDER BY version')).rows.map(row => row.version), [1, 2, 3]);
+    const task = await store.task(taskId);
+    assert.deepEqual(task.policy, snapshot);
+    assert.equal(task.thread_id, 'synthetic-codex-thread');
+    assert.equal((await store.attempts(taskId))[0].runtime_provider, 'retell');
+    assert.equal((await store.consultation(consultId)).answer, 'Synthetic historical answer');
+    assert.equal(await store.livekit.get(attemptId), undefined);
+
+    const base = await app.listen({ port: 0, host: '127.0.0.1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', base), { requestInit: { headers: { authorization: `Bearer ${access}` } } }));
+    const persisted = await client.callTool({ name: 'get_call_result', arguments: { taskId } });
+    assert.deepEqual(persisted.structuredContent.result, result);
+    assert.equal(persisted.structuredContent.attempts[0].voiceRuntimeCostCents, 12);
+    const evidence = await client.callTool({ name: 'get_call_transcript', arguments: { taskId } });
+    assert.deepEqual(evidence.structuredContent.attempts[0].segments, transcript);
+  });
 
 test('LiveKit worker and private control through PostgreSQL and the official SDK', { skip: !databaseUrl }, async t => {
   const database = new URL(databaseUrl);

@@ -34,6 +34,7 @@ livekit-api==2.0.1
 livekit-blingfire==1.2.1
 livekit-local-inference==0.3.2
 livekit-plugins-azure==1.9.5
+livekit-plugins-deepgram==1.9.5
 livekit-plugins-openai==1.9.5
 livekit-plugins-silero==1.9.5
 livekit-protocol==2.0.1

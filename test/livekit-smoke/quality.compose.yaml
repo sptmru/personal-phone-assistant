@@ -1,0 +1,27 @@
+services:
+  api:
+    environment:
+      SMOKE_RU_PROFILE: ${SMOKE_RU_PROFILE:?select a Russian profile}
+      VOICE_OPENROUTER_MODEL: ${VOICE_OPENROUTER_MODEL:?set the voice model}
+    volumes:
+      - ./test/livekit-smoke/ru-corpus.json:/app/ru-corpus.json:ro
+  voice-agent:
+    networks: [voice, provider_egress]
+    command: [python, agent.py, start]
+    volumes:
+      - ${SMOKE_PROFILES_FILE:-./voice-agent/profiles.json}:/fixture/profiles.json:ro
+    environment:
+      VOICE_PROFILES_FILE: /fixture/profiles.json
+      AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY:?set Azure Speech credentials}
+      AZURE_SPEECH_REGION: ${AZURE_SPEECH_REGION:?set Azure Speech region}
+      VOICE_OPENROUTER_API_KEY: ${VOICE_OPENROUTER_API_KEY:?set OpenRouter credentials}
+      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
+  peer:
+    environment:
+      SMOKE_RU_PROFILE: ${SMOKE_RU_PROFILE:?select a Russian profile}
+      SMOKE_RU_AUDIO: ${SMOKE_RU_AUDIO:+/fixture/ru-audio}
+    volumes:
+      - ./test/livekit-smoke/ru-corpus.json:/fixture/ru-corpus.json:ro
+      - ${SMOKE_RU_AUDIO:-./test/livekit-smoke}:/fixture/ru-audio:ro
+networks:
+  provider_egress:

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -12,11 +13,14 @@ from pathlib import Path
 
 import httpx
 from livekit import rtc
-from livekit.agents import Agent, AgentServer, AgentSession, JobContext, RunContext, cli, function_tool, llm
-from livekit.agents.voice import room_io
+from livekit.agents import Agent, AgentServer, AgentSession, JobContext, RunContext, StopResponse, cli, function_tool, llm, metrics
+from livekit.agents.types import USERDATA_TIMED_TRANSCRIPT, TimedString
+from livekit.agents.voice import io, room_io
 from livekit.plugins import azure, openai, silero
 
 log = logging.getLogger("ppa.voice")
+timing_log = logging.getLogger("ppa.voice.timing")
+timing_log.setLevel(logging.INFO)
 SIP_KIND = rtc.ParticipantKind.PARTICIPANT_KIND_SIP
 DTMF = "0123456789*#"
 
@@ -58,8 +62,7 @@ class Evidence:
         self.segments.append({"id": f"segment-{index}", "speaker": speaker, "text": text.strip()[:4000]})
 
     def assistant(self, item):
-        # The pinned pipeline commits the reply after playout. Discard the whole interrupted
-        # utterance because Azure's estimated alignment cannot establish an exact spoken prefix.
+        # Interrupted evidence is committed against the audio playhead by EvidenceOutput.
         if isinstance(item, llm.ChatMessage) and item.role == "assistant" and not item.interrupted:
             if item.metrics.get("started_speaking_at") is not None:
                 self.add("agent", item.text_content or "", item.id)
@@ -73,10 +76,53 @@ class Evidence:
             await control.send("transcript", first=self.sent + 1, segments=[], seal=self.sent)
 
 
-def load_pipeline(policy: dict):
+class EvidenceOutput(io.AudioOutput):
+    """Keep only complete synthesis spans that passed the local output playhead."""
+
+    def __init__(self, output, evidence):
+        super().__init__(label="ppa transcript evidence", capabilities=io.AudioOutputCapabilities(pause=True),
+                         next_in_chain=output, sample_rate=output.sample_rate)
+        self.evidence = evidence
+        self.spans = []
+
+    async def capture_frame(self, frame):
+        await super().capture_frame(frame)
+        await self.next_in_chain.capture_frame(frame)
+        self.spans.extend(span for span in frame.userdata.get(USERDATA_TIMED_TRANSCRIPT, ())
+                          if isinstance(span, TimedString) and isinstance(span.start_time, (int, float)))
+
+    def flush(self):
+        super().flush()
+        self.next_in_chain.flush()
+
+    def clear_buffer(self):
+        self.next_in_chain.clear_buffer()
+
+    def on_playback_finished(self, *, playback_position, interrupted, synchronized_transcript=None):
+        if interrupted and playback_position > 0:
+            # The pinned non-streaming Azure TTS adapter emits the cumulative sample offset
+            # of each new synthesis chunk. The next offset proves the previous chunk ended.
+            # Do not use the interpolated word timing of the room transcription synchronizer.
+            prefix = []
+            for chunk, following in zip(self.spans, self.spans[1:]):
+                if not chunk.start_time < following.start_time <= playback_position:
+                    break
+                prefix.append(str(chunk))
+            self.evidence.add("agent", "".join(prefix))
+        self.spans.clear()
+        super().on_playback_finished(playback_position=playback_position, interrupted=interrupted,
+                                     synchronized_transcript=synchronized_transcript)
+
+
+def load_profile(policy: dict):
     profile = policy["voiceProfile"]
     path = Path(os.environ.get("VOICE_PROFILES_FILE", str(Path(__file__).with_name("profiles.json"))))
-    selected = json.loads(path.read_text())[f"{profile['id']}@{profile['version']}"]
+    return json.loads(path.read_text())[f"{profile['id']}@{profile['version']}"]
+
+
+def load_pipeline(policy: dict, selected=None):
+    if selected is None:
+        selected = load_profile(policy)
     if selected["pipeline"] != "azure-openrouter":
         raise ValueError("Unsupported voice pipeline")
     preferred = policy["languages"]["preferred"]
@@ -93,9 +139,96 @@ def load_pipeline(policy: dict):
     api_key = os.environ["VOICE_OPENROUTER_API_KEY"]
     if not model or not api_key:
         raise ValueError("Voice LLM is unconfigured")
-    return (azure.STT(language=locales if len(locales) > 1 else preferred, **speech),
+    recognizer = selected.get("stt", "azure")
+    if recognizer == "deepgram-nova-3-ru":
+        if locales != ["ru-RU"] or not os.environ.get("DEEPGRAM_API_KEY"):
+            raise ValueError("Deepgram Nova-3 Russian requires ru-RU and DEEPGRAM_API_KEY")
+        from livekit.plugins import deepgram
+
+        stt = deepgram.STT(model="nova-3", language="ru")
+    elif recognizer == "azure":
+        options = {}
+        if "azureSegmentationSilenceMs" in selected:
+            options["segmentation_silence_timeout_ms"] = selected["azureSegmentationSilenceMs"]
+        stt = azure.STT(language=locales if len(locales) > 1 else preferred, **speech, **options)
+    else:
+        raise ValueError("Unsupported speech recognizer")
+    return (stt,
             openai.LLM.with_openrouter(model=model, api_key=api_key, parallel_tool_calls=False),
             azure.TTS(voice=voices[preferred], language=preferred, **speech), voices)
+
+
+class TurnTiming:
+    """Log selected SDK measurements. Never pass model events or chat items to logging."""
+
+    def __init__(self, attempt, profile):
+        self.attempt = attempt
+        self.profile = profile
+        self.answer = None
+        self.answer_source = None
+        self.greeting_id = None
+        self.greeting_started = False
+
+    def emit(self, event, **fields):
+        timing_log.info("voice_timing", extra={"voice_timing": {
+            "attempt_id": self.attempt, "profile": self.profile, "event": event, **fields,
+        }})
+
+    def answered(self, attributes):
+        observed = time.time()
+        try:
+            answer = int(attributes.get("lk.sip.answerTime", "")) / 1000
+        except ValueError:
+            answer = 0
+        if 0 < answer <= observed:
+            self.answer, self.answer_source = answer, "sip_200_ok"
+        else:
+            self.answer, self.answer_source = observed, "sip_active_observed"
+
+    @staticmethod
+    def ms(seconds):
+        return round(seconds * 1000) if seconds is not None and math.isfinite(seconds) else None
+
+    def playback_started(self, speech, when):
+        if not speech or speech.id != self.greeting_id or self.greeting_started:
+            return
+        self.greeting_started = True
+        self.emit("greeting_started", speech_id=speech.id, answer_source=self.answer_source,
+                  answer_to_server_playout_ms=self.ms(when - self.answer))
+
+    def speech_done(self, speech):
+        reported = False
+        for item in speech.chat_items:
+            if not isinstance(item, llm.ChatMessage) or item.role != "assistant":
+                continue
+            reported = True
+            metrics = item.metrics
+            self.emit("assistant_turn", speech_id=speech.id, interrupted=item.interrupted,
+                      llm_first_token_ms=self.ms(metrics.get("llm_node_ttft")),
+                      llm_first_sentence_ms=self.ms(metrics.get("llm_node_ttfs")),
+                      tts_first_frame_ms=self.ms(metrics.get("tts_node_ttfb")),
+                      server_playout_ms=self.ms(metrics.get("e2e_latency")),
+                      server_audio_started="started_speaking_at" in metrics)
+        if speech.interrupted and not reported:
+            self.emit("speech_interrupted_without_text", speech_id=speech.id, scheduled=speech.scheduled)
+
+    def provider_timing(self, metric):
+        # Node/ChatMessage timings above describe a spoken reply. Provider metrics also
+        # describe requests whose output never played, including discarded preflights.
+        if isinstance(metric, metrics.LLMMetrics):
+            self.emit("llm_request", speech_id=metric.speech_id,
+                      first_token_ms=self.ms(metric.ttft) if metric.ttft >= 0 else None,
+                      cancelled=metric.cancelled)
+        elif isinstance(metric, metrics.TTSMetrics):
+            self.emit("tts_request", speech_id=metric.speech_id,
+                      first_frame_ms=self.ms(metric.ttfb) if metric.audio_duration > 0 else None,
+                      cancelled=metric.cancelled)
+
+    def user_turn(self, item):
+        self.emit("recipient_turn", turn_id=item.id,
+                  stt_final_after_speech_ms=self.ms(item.metrics.get("transcription_delay")),
+                  end_of_turn_after_speech_ms=self.ms(item.metrics.get("end_of_turn_delay")),
+                  user_turn_hook_ms=self.ms(item.metrics.get("on_user_turn_completed_delay")))
 
 
 class PhoneAgent(Agent):
@@ -131,6 +264,8 @@ class PhoneAgent(Agent):
         return not self.closed and p is not None and p.attributes.get("sip.callStatus") == "active"
 
     async def on_user_turn_completed(self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage):
+        if self.closed:
+            raise StopResponse()
         if self.heard_locale in self.voices and self.heard_locale != self.locale:
             self.locale = self.heard_locale
             self.azure_tts.update_options(voice=self.voices[self.locale], language=self.locale)
@@ -188,7 +323,11 @@ class PhoneAgent(Agent):
         """End this call after any already scheduled goodbye finishes playing."""
         await context.wait_for_playout()
         reply = await self.control.send("stop", reason=reason.strip()[:400] or "Call complete")
-        return {"status": "requested" if reply["accepted"] else "unavailable"}
+        if reply["accepted"]:
+            self.closed = True
+            self.guidance.clear()
+            raise StopResponse()
+        return {"status": "unavailable"}
 
 
 def prewarm(process):
@@ -219,11 +358,16 @@ async def serve_attempt(ctx: JobContext):
     async with httpx.AsyncClient(trust_env=False) as http:
         control = Control(http, attempt, metadata["token"])
         policy = await control.send("attach", identity=room.local_participant.identity, roomSid=ctx.job.room.sid)
-        stt, model, tts, voices = load_pipeline(policy)
-        session = AgentSession(stt=stt, llm=model, tts=tts, vad=ctx.proc.userdata["vad"], turn_detection="vad",
-                               preemptive_generation=False, max_tool_steps=3)
+        selected = load_profile(policy)
+        stt, model, tts, voices = load_pipeline(policy, selected)
+        session = AgentSession(stt=stt, llm=model, tts=tts, vad=ctx.proc.userdata["vad"],
+                               turn_handling={"turn_detection": "vad", "preemptive_generation": {
+                                   "enabled": selected.get("preemptiveGeneration", False), "preemptive_tts": False}},
+                               transcription_timeout=2.0, max_tool_steps=3)
         agent = PhoneAgent(policy, control, room, tts, voices)
         transcript = Evidence()
+        profile = policy["voiceProfile"]
+        timing = TurnTiming(attempt, f"{profile['id']}@{profile['version']}")
         changed = asyncio.Event()
         left = None
         ended = asyncio.Event()
@@ -269,6 +413,27 @@ async def serve_attempt(ctx: JobContext):
         @session.on("conversation_item_added")
         def committed(event):
             transcript.assistant(event.item)
+            if isinstance(event.item, llm.ChatMessage) and event.item.role == "user":
+                timing.user_turn(event.item)
+
+        @session.on("speech_created")
+        def speech_created(event):
+            event.speech_handle.add_done_callback(timing.speech_done)
+
+        @session.on("metrics_collected")
+        def metrics_collected(event):
+            timing.provider_timing(event.metrics)
+
+        @session.on("error")
+        def provider_error(event):
+            for plugin, component in ((stt, "stt"), (model, "llm"), (tts, "tts")):
+                if event.source is plugin:
+                    timing.emit("provider_error", component=component, recoverable=event.error.recoverable)
+                    return
+
+        @session.on("user_transcription_timeout")
+        def transcription_timeout(event):
+            timing.emit("transcription_timeout", vad_speech_ms=timing.ms(event.speech_duration))
 
         @session.on("close")
         def session_closed(_):
@@ -328,18 +493,28 @@ async def serve_attempt(ctx: JobContext):
                                                                   text_output=room_io.TextOutputOptions(sync_transcription=True),
                                                                   close_on_disconnect=False))
             started = True
+            session.output.audio = EvidenceOutput(session.output.audio, transcript)
             heartbeat = asyncio.create_task(monitor())
             async with asyncio.timeout(min(75, max(0, expires(policy["deadline"]) - time.time()))):
                 while not ended.is_set() and not agent.can_speak():
                     changed.clear()
                     await changed.wait()
             if not ended.is_set() and agent.can_speak():
+                timing.answered(agent.participant().attributes)
                 async with asyncio.timeout(6):
                     await session.room_io.wait_for_ready()
                 if agent.can_speak():
+                    def playback_started(event):
+                        timing.playback_started(session.current_speech, event.created_at)
+
+                    session.output.audio.on("playback_started", playback_started)
+                    if greeting := selected.get("greeting"):
+                        speech = session.say(greeting)
+                    else:
+                        speech = session.generate_reply(instructions="Introduce yourself truthfully and begin the authorized call in the preferred language.",
+                                                        tool_choice="none")
+                    timing.greeting_id = speech.id
                     session.input.set_audio_enabled(True)
-                    session.generate_reply(instructions="Introduce yourself truthfully and begin the authorized call in the preferred language.",
-                                           tool_choice="none")
                 await ended.wait()
         finally:
             agent.closed = True

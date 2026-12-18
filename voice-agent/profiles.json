@@ -7,5 +7,18 @@
       "hy-AM": "hy-AM-AnahitNeural"
     },
     "allowedLocaleSets": [["en-US"], ["ru-RU"], ["hy-AM"], ["en-US", "ru-RU"], ["en-US", "hy-AM"], ["hy-AM", "ru-RU"], ["en-US", "hy-AM", "ru-RU"]]
+  },
+  "azure-openrouter-ru@1": {
+    "pipeline": "azure-openrouter",
+    "voices": {"ru-RU": "ru-RU-SvetlanaNeural"},
+    "allowedLocaleSets": [["ru-RU"]],
+    "greeting": "Здравствуйте, я голосовой ИИ-помощник, вам удобно говорить?"
+  },
+  "deepgram-openrouter-ru@1": {
+    "pipeline": "azure-openrouter",
+    "stt": "deepgram-nova-3-ru",
+    "voices": {"ru-RU": "ru-RU-SvetlanaNeural"},
+    "allowedLocaleSets": [["ru-RU"]],
+    "greeting": "Здравствуйте, я голосовой ИИ-помощник, вам удобно говорить?"
   }
 }

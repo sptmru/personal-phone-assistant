@@ -7,7 +7,7 @@ Start with `ENABLE_OUTBOUND=false` and `ENABLE_INBOUND=false`. Use this runbook 
 1. Back up PostgreSQL and `codex_state`. Keep the Compose project name and the `postgres_data` and `codex_state` volumes. Apply migration `003_livekit.sql` through normal startup. Existing OAuth grants, MCP clients, old Task Policy snapshots and their data remain in the same database.
 2. With execution disabled, inspect old tasks. A task whose snapshot omits `runtimeProvider` belongs to Retell. Cancel each obsolete queued task using `cancel_call_task`. If the owner still wants that objective, submit a new task after cutover using a new idempotency key and review its LiveKit policy. Existing keys still return their original tasks. Keep the existing Retell API key for active legacy reconciliation and cancel through MCP when needed. A live or uncertain Retell attempt continues to reserve the global slot. Resolve it in Retell before opening LiveKit dialing. Do not rewrite `policy` or reassign a Call Attempt.
 3. Generate an internal LiveKit API key, LiveKit API secret and a separate `LIVEKIT_AGENT_TOKEN_SECRET`. `openssl rand -hex 32` produces a suitable secret. Place the values in the private `.env` used by Compose. Select `VOICE_RUNTIME=livekit` and `REASONING_PROVIDER=codex`.
-4. Set `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`, `VOICE_OPENROUTER_API_KEY` and `VOICE_OPENROUTER_MODEL` for the agent. Choose a tool-capable voice model explicitly. It has its own credentials and does not use the Codex account. Keep profile versions immutable and add a new version for a different voice, provider, or model. The checked-in `azure-openrouter@1` uses the requested locales and accepts combinations configured in `LIVEKIT_VOICE_PROFILES`. Keys use the preferred language followed by alphabetically sorted alternate codes. For example, add `"en-US,ru-RU":{"id":"azure-openrouter","version":1}` for that combination. The TypeScript API snapshots `VOICE_OPENROUTER_MODEL` into new tasks. An operator-provided profile can additionally pin `llmModel` and reject snapshots with a different model. [Agents docs](https://docs.livekit.io/agents/), [OpenRouter voice LLM](https://docs.livekit.io/agents/models/llm/openrouter/).
+4. Set `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`, `VOICE_OPENROUTER_API_KEY` and `VOICE_OPENROUTER_MODEL` for the agent. For the first pilot, `google/gemini-3.1-flash-lite` is a candidate with tool calling in the OpenRouter catalog. Verify the selected account and actual tool calls before acceptance. It has its own credentials and does not use the Codex account. Keep profile versions immutable and add a new version for a different voice, provider, or model. The checked-in `azure-openrouter@1` uses the requested locales and accepts combinations configured in `LIVEKIT_VOICE_PROFILES`. Keys use the preferred language followed by alphabetically sorted alternate codes. For example, add `"en-US,ru-RU":{"id":"azure-openrouter","version":1}` for that combination. The TypeScript API snapshots `VOICE_OPENROUTER_MODEL` into new tasks. An operator-provided profile can additionally pin `llmModel` and reject snapshots with a different model. [Agents docs](https://docs.livekit.io/agents/), [OpenRouter voice LLM](https://docs.livekit.io/agents/models/llm/openrouter/), [candidate model](https://openrouter.ai/google/gemini-3.1-flash-lite/).
 5. Check the Azure regional voices list for the selected resource and verify live recognition for its region. The language matrix lists `hy-AM` real-time STT and `hy-AM-AnahitNeural` and `hy-AM-HaykNeural` standard TTS. The default profile picks Anahit. Continuous language identification is limited to the configured candidate languages and does not establish reliable within-sentence switching. Record local and native speaker test results for each locale and approved language combination. [Azure Speech matrix](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support), [regional voices list API](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/rest-text-to-speech#list-voices), [language identification](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-identification).
 
 ## Network and provider setup
@@ -32,6 +32,14 @@ Start with `ENABLE_OUTBOUND=false` and `ENABLE_INBOUND=false`. Use this runbook 
 }
 ```
 
+From the deployment host, check the selected TLS termination hostname before enabling outbound. This verifies TCP, TLS and hostname validation without sending SIP or PSTN traffic. Trunk authentication and caller ID permissions require the controlled SIP acceptance call.
+
+```bash
+openssl s_client -connect YOUR_TRUNK.pstn.twilio.com:5061 \
+  -servername YOUR_TRUNK.pstn.twilio.com -verify_hostname YOUR_TRUNK.pstn.twilio.com \
+  -verify_return_error -brief </dev/null
+```
+
 Provision the isolated Codex profile if the existing volume is empty. Run `docker compose exec -T worker node dist/codex/probe.js --refresh` for a read-only account/context probe. See the [historical runbook](retell-vertical-slice-history.md#provider-and-client-checks-without-calling-a-phone) for device login and model quota details. Existing ChatGPT and Codex MCP clients keep the same resource URL and credentials.
 
 ## Reconcile a held slot
@@ -54,7 +62,8 @@ Check that the result has finished and the live slot has cleared. An unresolved 
 | Compose and SDK compatibility | An isolated Compose project started PostgreSQL, API, worker, Redis, LiveKit Server `v1.14.1`, SIP `v1.29.0`, and Agents `1.9.5`. The private agents and SIP health checks passed. |
 | End-to-end local busy call | The TypeScript worker committed one dial request after the real Python job attached and reported readiness. The real SIP bridge sent an INVITE to a local fixture. The fixture returned `486 Busy Here` and observed the ACK. The application journal held the signed dialing and departure events and the correlated SIP failure. PostgreSQL recorded `busy` and sealed the empty transcript. |
 | Local IVR | A separate local fixture answered a real SIP INVITE and received a digit `2` as RTP `telephone-event`. It observed BYE and sent `200 OK`. The room RPC reply channel closed during teardown. The SIP signaling exchange confirmed the local result. |
-| Application regressions | `npm test` with `TEST_DATABASE_URL` pointed at a fresh PostgreSQL 17 database exercises MCP, OAuth, the historical Retell adapter and LiveKit application behavior. All 18 passed on Node 22.24.0. The tests run serially because worker exclusivity is database-wide. |
+| Upgrade from `001`–`002` | An isolated database with pre-existing Retell and OAuth records was upgraded twice. The original access token could still read the historical result and transcript through MCP. The migration preserved the Retell provider call ID, original policy, consultation and Codex thread. |
+| Application regressions | `npm test` with `TEST_DATABASE_URL` pointed at a fresh PostgreSQL 17 database exercises MCP, OAuth, the historical Retell adapter and LiveKit application behavior. All 19 passed on Node 22.24.0. The tests run serially because worker exclusivity is database-wide. |
 | Voice runtime tests | Python tests cover exact tool inventory, constructing the direct plugins for the three locales, evidence deduplication and interrupted speech exclusion, deferred guidance and expiry, and DTMF and RPC in a real local WebRTC room. All four passed in the Agents container. |
 
 To run the room tests in a local Compose deployment with the `voice` profile enabled, execute the following command. The synthetic participants join an independent room and use no SIP trunk or paid STT/TTS/LLM credentials.
@@ -66,7 +75,15 @@ docker compose --profile voice exec -T -w /app \
   < voice-agent/tests/test_agent.py
 ```
 
-Real Twilio signaling and settlement, speech quality for all three languages, authorized language switching, hold behavior, and recipient-side interruption are still acceptance items.
+### Repeat the answered-call smoke test
+
+```bash
+bash test/livekit-smoke/run.sh
+```
+
+The script creates and removes a uniquely named Compose project with its own PostgreSQL, Redis and internal-only networks. It submits a task through the real MCP endpoint and runs the normal worker, Python AgentSession, Silero VAD, LiveKit Server and SIP. The local SIP peer sends offline synthesized speech and checks decoded RTP tones, DTMF digit `2`, two seconds of silence while on hold, and a matched `BYE` / `200 OK`. Synthetic recognition, voice generation and reasoning providers drive both consultations. The MCP client verifies a completed result with schema-validated data, stable transcript evidence, and exclusion of the interrupted assistant response. The agent suppresses further generation after the backend accepts `end_call`, while the SIP runtime independently confirms teardown.
+
+See the [Russian voice quality runbook](ru-voice-quality.md) for the provider-backed local SIP comparison, the per-turn latency fields and the proposed one-attempt Russian PSTN scenario. Live human acceptance remains open for all locales and approved language switching combinations.
 
 ## Controlled PSTN acceptance
 
