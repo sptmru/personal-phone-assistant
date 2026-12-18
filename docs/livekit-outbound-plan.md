@@ -1,0 +1,10 @@
+# LiveKit outbound migration plan
+
+The existing Call Task, Call Attempt, MCP and OAuth contracts and Codex task threads are the baseline. This plan replaces the two voice-plane decisions from Design Session `89d3fc4d-3a35-5675-a2c9-fe63ddb376ae` and applies the remaining decisions from specification `2972e935-d8a0-54e4-8fb0-01a7dc602756`.
+
+1. Pin LiveKit Server, SIP and Agents, and run their infrastructure in an isolated Compose project. Review the [upstream feasibility findings](livekit-feasibility.md) against the pinned implementations.
+2. Add the attempt runtime discriminator and a PostgreSQL journal. A worker dispatches one named agent into one attempt room. An authenticated readiness handshake and a fresh execution-policy check precede a durable dial-request marker. Only the transaction that creates this marker may issue CreateSIPParticipant. Recover through polling, signed SIP participant events and carrier records. A missing room leaves a submitted request unresolved.
+3. Run Azure STT, Azure TTS, the direct OpenRouter voice LLM and Silero in a dedicated Agents process. The private control interface grants access by attempt, including the immutable voice profile, transcript writes and consultations. Codex remains the Reasoning Provider. Guidance has an attempt ID, consultation ID, expiry and acknowledgment.
+4. Persist stable transcript segments and seal the transcript independently of SIP termination. Finalization waits for the seal or marks the transcript incomplete after bounded recovery. Use only confirmed playout as agent evidence. Preserve the existing semantic result and data validation contract.
+5. Keep existing Retell tasks bound to Retell. Drain or cancel the old queue explicitly, then enable new LiveKit tasks for an owner-approved window. Historical results, grants and Codex state stay in place.
+6. Run fixture and local room tests without PSTN. Carrier, languages, DTMF, hold, interruption, consultations and account-specific billing require controlled acceptance with a separately approved destination and plan. Inbound and the OpenRouter Reasoning Provider follow as separate milestones.

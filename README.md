@@ -1,6 +1,6 @@
 # Personal Phone Assistant
 
-A remote MCP server for controlled telephone tasks. The API accepts a Call Task and returns its ID after PostgreSQL commits it. A separate worker starts one Call Attempt through Retell using a carrier number imported over external SIP. The Retell agent can consult a dedicated Codex App Server during the call. The API exposes progress, the final transcript and a structured Task Outcome by task ID.
+A remote MCP server for controlled telephone tasks. The API accepts a Call Task and returns its ID after PostgreSQL commits it. The TypeScript worker dispatches a Python voice agent into one self-hosted LiveKit room per Call Attempt, then dials through LiveKit SIP. The voice agent can consult the dedicated Codex App Server during the call. The API exposes progress, transcripts and the structured Task Outcome by task ID.
 
 ## Run locally
 
@@ -12,7 +12,7 @@ docker compose up --build --wait
 curl -fsS http://127.0.0.1:8080/healthz
 ```
 
-`HTTP_PORT` sets both the listen and published port. `HTTP_BIND_ADDRESS` defaults to loopback. `ENABLE_OUTBOUND=false` is the default. The Postgres and Codex volumes persist across restarts. Generate a separate high-entropy token for each static client and complete PostgreSQL credential configuration before exposing the service. When changing PostgreSQL credentials, update `DATABASE_URL` and URL-encode its password. Keep the provider dashboard, HTTPS routing and identity provider under the owner's control.
+`HTTP_PORT` sets both the listen and published port. `HTTP_BIND_ADDRESS` defaults to loopback. `ENABLE_OUTBOUND=false` and `ENABLE_INBOUND=false` are the defaults. The base Compose stack serves MCP and OAuth. Use the `voice` Compose profile and the [outbound setup runbook](docs/vertical-slice.md) to add LiveKit Server, SIP, Redis and Agents. The Postgres and Codex volumes persist across restarts. Generate a separate high-entropy token for each static client and complete PostgreSQL credential configuration before exposing the service. When changing PostgreSQL credentials, update `DATABASE_URL` and URL-encode its password. Keep the provider dashboard, HTTPS routing and identity provider under the owner's control.
 
 ## MCP tools
 
@@ -57,4 +57,4 @@ npm run typecheck
 npm test
 ```
 
-Set `TEST_DATABASE_URL` to a **fresh disposable PostgreSQL database** to include the full integration test. The tests use a local Retell API fixture and make no phone calls. `npm run probe:codex` uses an actual Codex App Server and a dedicated `CODEX_HOME`. See the [vertical slice runbook](docs/vertical-slice.md) for provider setup, real-client probes and the acceptance record. The [glossary](GLOSSARY.md) and [decision index](docs/adr/README.md) link the implementation to the Knowledge Base.
+Set `TEST_DATABASE_URL` to a **fresh disposable PostgreSQL database** to include the full integration test. The tests use local LiveKit and historical Retell API fixtures. They place no PSTN calls. The [architecture](docs/architecture.md) describes the runtime and recovery guarantees. `npm run probe:codex` uses an actual Codex App Server and a dedicated `CODEX_HOME`. See the [vertical slice runbook](docs/vertical-slice.md) for provider setup, real-client probes and the acceptance record. The [glossary](GLOSSARY.md) and [decision index](docs/adr/README.md) link the implementation to the Knowledge Base.

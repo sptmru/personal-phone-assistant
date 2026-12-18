@@ -1,8 +1,7 @@
-import { setTimeout as delay } from 'node:timers/promises';
 import { Ajv } from 'ajv';
 import { RE2 } from 're2-wasm';
 import { languageProfile, TaskError } from './domain.js';
-import type { Consultation, TaskInput } from './domain.js';
+import type { TaskInput } from './domain.js';
 import type { Config } from './config.js';
 import type { Store } from './store.js';
 
@@ -27,30 +26,24 @@ export class Tasks {
     const task = await this.store.create(clientId, input, () => {
       if (!this.config.ENABLE_OUTBOUND || !this.config.SIP_FROM_NUMBER) throw new TaskError('Outbound calling is disabled.');
       if (!this.config.OUTBOUND_ALLOWED_NUMBERS.includes(input.targetNumber)) throw new TaskError('The destination is outside the configured test allowlist.');
-      const profile = this.config.RETELL_AGENT_PROFILES[languageProfile(input.languagePolicy)];
+      const runtimeProvider = this.config.VOICE_RUNTIME;
+      const profiles = runtimeProvider === 'livekit' ? this.config.LIVEKIT_VOICE_PROFILES : this.config.RETELL_AGENT_PROFILES;
+      const profile = profiles[languageProfile(input.languagePolicy)];
       if (!profile) throw new TaskError('There is no voice profile for this language policy.');
       return {
+        runtimeProvider,
+        ...(runtimeProvider === 'livekit' ? { outboundTrunkId: this.config.LIVEKIT_OUTBOUND_TRUNK_ID,
+          voiceModel: this.config.VOICE_OPENROUTER_MODEL } : {}),
         fromNumber: this.config.SIP_FROM_NUMBER,
         carrier: this.config.CARRIER_LABEL,
         voiceProfile: profile,
         identity: input.identity ?? this.config.DEFAULT_IDENTITY,
         languagePolicy: input.languagePolicy,
-        reasoningProvider: 'codex',
+        reasoningProvider: this.config.REASONING_PROVIDER,
         reasoningModel: this.config.CODEX_MODEL,
         maxDurationSeconds: Math.min(constraints?.maxDurationSeconds ?? Infinity, this.config.OUTBOUND_MAX_DURATION_SECONDS),
       };
     }, notBefore, deadline);
     return { taskId: task.id, state: task.state };
   }
-}
-
-export async function awaitBlocking(store: Store, consultation: Consultation, signal: AbortSignal) {
-  while (Date.now() < consultation.deadline.valueOf() && !signal.aborted) {
-    const current = await store.consultation(consultation.id);
-    if (!current?.deliverable) return { status: 'unavailable' };
-    if (current.status === 'completed') return { status: 'completed', answer: current.answer };
-    if (current.status === 'expired' || current.status === 'unavailable') return { status: current.status };
-    await delay(100, undefined, { signal }).catch(() => undefined);
-  }
-  return { status: signal.aborted ? 'unavailable' : 'expired' };
 }

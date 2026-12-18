@@ -1,3 +1,6 @@
+FROM livekit/sip:v1.29.0@sha256:526ac7e316fcb154144db42c94b0bbee61beda6a5b258beed99e6cfd709f3db0 AS sip
+COPY --from=busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d /bin/busybox /busybox
+
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY package*.json ./

@@ -29,6 +29,9 @@ export const taskInput = z.strictObject({
 export type TaskInput = z.infer<typeof taskInput>;
 
 export interface TaskPolicy {
+  runtimeProvider?: RuntimeProvider;
+  outboundTrunkId?: string;
+  voiceModel?: string;
   carrier: string;
   fromNumber: string;
   voiceProfile: { id: string; version: number };
@@ -44,6 +47,7 @@ export const outcomes = ['succeeded', 'partially_succeeded', 'failed', 'inconclu
 export type TaskOutcome = typeof outcomes[number];
 export type AttemptState = 'starting' | 'uncertain' | 'dialing' | 'active' | 'ended';
 export type AttemptOutcome = 'answered' | 'busy' | 'no_answer' | 'rejected' | 'error' | 'unknown';
+export type RuntimeProvider = 'retell' | 'livekit';
 export type ConsultationMode = 'blocking' | 'background';
 export type ConsultationStatus = 'pending' | 'running' | 'completed' | 'expired' | 'unavailable';
 export interface TranscriptSegment { id: string; speaker: 'agent' | 'recipient' | 'unknown'; text: string }
@@ -77,6 +81,7 @@ export interface CallAttempt {
   ended_at: Date | null;
   transcript: TranscriptSegment[] | null;
   cost_cents: number | null;
+  runtime_provider: RuntimeProvider;
 }
 export interface VoiceFacts {
   providerCallId: string;
@@ -85,12 +90,21 @@ export interface VoiceFacts {
   outcome?: AttemptOutcome;
   transcript?: TranscriptSegment[];
   costCents?: number;
+  livekit?: {
+    roomSid: string;
+    participantSid?: string;
+    sipCallId?: string;
+    carrierIds?: Record<string, string>;
+    answeredAt?: Date;
+    observation: string;
+  };
 }
 export interface VoiceRuntime {
-  start(task: CallTask, attempt: CallAttempt): Promise<VoiceFacts>;
+  start(task: CallTask, attempt: CallAttempt, signal?: AbortSignal): Promise<VoiceFacts>;
   lookup(attempt: CallAttempt, task: CallTask): Promise<VoiceFacts | undefined>;
   stop(providerCallId: string): Promise<void>;
-  inject(providerCallId: string, context: string, signal: AbortSignal): Promise<void>;
+  inject(providerCallId: string, context: string, signal: AbortSignal, consultation?: Consultation): Promise<void>;
+  cleanupUndialed?(attemptId: string): Promise<void>;
 }
 export interface Consultation {
   id: string;

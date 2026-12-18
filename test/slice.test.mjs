@@ -19,7 +19,7 @@ const writeToken = 'write-synthetic-token-at-least-32-characters';
 const readToken = 'read-synthetic-token-at-least-32-characters';
 const target = '+12025550144';
 const configuration = {
-  DATABASE_URL: databaseUrl ?? 'unused', ENABLE_OUTBOUND: 'true', SIP_FROM_NUMBER: '+12025550133',
+  DATABASE_URL: databaseUrl ?? 'unused', ENABLE_OUTBOUND: 'true', VOICE_RUNTIME: 'retell', SIP_FROM_NUMBER: '+12025550133',
   OUTBOUND_ALLOWED_NUMBERS: JSON.stringify([target]), RETELL_API_KEY: apiKey,
   RETELL_AGENT_PROFILES: '{"en-US":{"id":"agent_test","version":7}}', CODEX_HOME: '/tmp/ppa-fixture-codex',
   CONSULT_BLOCKING_MS: '1000', CONSULT_BACKGROUND_MS: '500',

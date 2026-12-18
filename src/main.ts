@@ -1,4 +1,6 @@
 import { buildApi } from './api.js';
+import { buildLiveKitApi } from './adapters/livekit-api.js';
+import { LiveKitRuntime } from './adapters/livekit.js';
 import { RetellRuntime } from './adapters/retell.js';
 import { CodexReasoningProvider } from './codex/provider.js';
 import { readConfig } from './config.js';
@@ -20,17 +22,23 @@ async function main() {
   try {
     await store.migrate();
     if (mode === 'worker') {
-      const voice = config.RETELL_API_KEY ? new RetellRuntime(config.RETELL_API_KEY) : undefined;
+      const livekit = config.LIVEKIT_URL && config.LIVEKIT_API_KEY && config.LIVEKIT_API_SECRET && config.LIVEKIT_AGENT_TOKEN_SECRET
+        ? new LiveKitRuntime(store, config) : undefined;
+      const retell = config.RETELL_API_KEY ? new RetellRuntime(config.RETELL_API_KEY) : undefined;
+      const [voice, alternate] = config.VOICE_RUNTIME === 'livekit' ? [livekit, retell] : [retell, livekit];
       const reasoning = config.CODEX_HOME ? new CodexReasoningProvider(config) : undefined;
-      try { await new Worker(store, voice, reasoning, config).run(shutdown.signal); }
+      try { await new Worker(store, voice, reasoning, config, alternate).run(shutdown.signal); }
       finally { await reasoning?.close(); }
     } else {
       const app = buildApi(store, config);
+      const internal = config.LIVEKIT_API_KEY && config.LIVEKIT_API_SECRET && config.LIVEKIT_AGENT_TOKEN_SECRET
+        ? buildLiveKitApi(store, config) : undefined;
       try {
+        await internal?.listen({ port: config.VOICE_INTERNAL_PORT, host: '0.0.0.0' });
         await app.listen({ port: config.HTTP_PORT, host: '0.0.0.0' });
         process.stdout.write(`HTTP listening on port ${config.HTTP_PORT}\n`);
         if (!shutdown.signal.aborted) await new Promise<void>(done => shutdown.signal.addEventListener('abort', () => done(), { once: true }));
-      } finally { await app.close(); }
+      } finally { await Promise.all([app.close(), internal?.close()]); }
     }
   } finally { await store.pool.end(); }
 }

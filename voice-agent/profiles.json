@@ -1,0 +1,11 @@
+{
+  "azure-openrouter@1": {
+    "pipeline": "azure-openrouter",
+    "voices": {
+      "en-US": "en-US-JennyNeural",
+      "ru-RU": "ru-RU-SvetlanaNeural",
+      "hy-AM": "hy-AM-AnahitNeural"
+    },
+    "allowedLocaleSets": [["en-US"], ["ru-RU"], ["hy-AM"], ["en-US", "ru-RU"], ["en-US", "hy-AM"], ["hy-AM", "ru-RU"], ["en-US", "hy-AM", "ru-RU"]]
+  }
+}

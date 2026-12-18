@@ -14,10 +14,17 @@ The Knowledge Base holds the approved decisions. Use project `personal-phone-ass
 | --- | --- |
 | `src/domain.ts` and `migrations/001_initial.sql` | Separate task and attempt lifecycles, independent semantic outcomes and PostgreSQL state |
 | `src/store.ts` and `src/worker.ts` | Asynchronous execution, idempotency, confirmation of termination and bounded consultations |
-| `src/adapters/retell.ts` | Managed Retell voice runtime, carrier-neutral SIP and metadata-only audio handling |
+| `src/adapters/livekit.ts` and `voice-agent/` | [Self-hosted voice plane](0002-self-hosted-livekit-voice-plane.md) and [carrier-neutral LiveKit SIP](0003-livekit-outbound-sip-runtime.md) |
 | `src/codex/provider.ts` | Reasoning provider boundary, isolated task context and Codex App Server |
 | `src/adapters/mcp.ts` | Authenticated Remote MCP, single-owner client scopes and durable polling |
 | `compose.yaml` | TypeScript modular monolith, separate worker process and owner-managed HTTPS |
+
+## LiveKit decisions
+
+| ADR | Knowledge Base record |
+| --- | --- |
+| [Self-host LiveKit Server, SIP and Agents](0002-self-hosted-livekit-voice-plane.md) | `3fac2738-1e20-5062-a2c0-eec2536c460d` |
+| [Dial through a stored LiveKit outbound SIP trunk](0003-livekit-outbound-sip-runtime.md) | `66445dbb-ecf4-566a-9775-1c70325696be` |
 
 ## Accepted ADRs
 
@@ -37,8 +44,8 @@ The Knowledge Base holds the approved decisions. Use project `personal-phone-ass
 | Live and deferred approvals | `fa653804-1ef2-51cb-8d1b-207b9696af1d` |
 | Reasoning provider boundary | `b9dc8875-a168-5e8a-aa15-4704761be91b` |
 | Remote MCP as primary public interface | `a60efe05-f5e3-5bdb-9c64-7d807915befd` |
-| Retell voice runtime with carrier-neutral SIP | `20e5fb74-ac08-5f71-8e8a-9854ab1001b5` |
-| Self-hosted control plane with managed voice plane | `fa125d02-5b5e-5524-9e86-20eeff22677b` |
+| Retell voice runtime with carrier-neutral SIP, superseded by ADR 0003 | `20e5fb74-ac08-5f71-8e8a-9854ab1001b5` |
+| Self-hosted control plane with managed voice plane, superseded by ADR 0002 | `fa125d02-5b5e-5524-9e86-20eeff22677b` |
 | Separate principal and agent authority | `40559953-19f9-580c-9cc0-353146236670` |
 | Separate task and attempt lifecycles | `c11bd16f-d86b-571a-bd1d-2d45ac9780be` |
 | Separate task execution state and outcome | `b4a91e20-c98f-5e16-87e0-f4806a294b9c` |
@@ -64,7 +71,7 @@ The Knowledge Base holds the approved decisions. Use project `personal-phone-ass
 
 ## Integration evidence
 
-See the [acceptance record](../vertical-slice.md). The remaining integration questions are linked to the vertical slice task in the Knowledge Base.
+See the [LiveKit runbook](../vertical-slice.md) and the [Retell acceptance history](../retell-vertical-slice-history.md). The remaining integration questions are linked to the vertical slice task in the Knowledge Base.
 
 | Question | Knowledge Base record |
 | --- | --- |

@@ -27,6 +27,9 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1),
   HTTP_PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   ENABLE_OUTBOUND: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
+  ENABLE_INBOUND: z.literal('false').default('false'),
+  VOICE_RUNTIME: z.enum(['livekit', 'retell']).default('livekit'),
+  REASONING_PROVIDER: z.enum(['codex', 'openrouter']).default('codex'),
   OUTBOUND_ALLOWED_NUMBERS: json(z.array(phoneNumber)).default([]),
   OUTBOUND_MAX_DURATION_SECONDS: z.coerce.number().int().min(60).max(1200).default(120),
   DEFAULT_IDENTITY: z.string().min(1).max(200).default('I am an AI assistant calling on behalf of the person who requested this call.'),
@@ -36,6 +39,20 @@ const schema = z.object({
   RETELL_AGENT_PROFILES: json(z.record(z.string(), z.strictObject({
     id: z.string().min(1), version: z.number().int().min(0),
   }))).default({}),
+  LIVEKIT_URL: z.url({ protocol: /^(http|https|ws|wss)$/ }).refine(value => {
+    const url = new URL(value);
+    return !url.username && !url.password && !url.hash && !url.search && !/(^|\.)livekit\.cloud\.?$/i.test(url.hostname);
+  }).optional(),
+  LIVEKIT_API_KEY: secret,
+  LIVEKIT_API_SECRET: z.string().min(32).optional(),
+  LIVEKIT_AGENT_TOKEN_SECRET: z.string().min(32).optional(),
+  LIVEKIT_OUTBOUND_TRUNK_ID: z.string().regex(/^ST_[a-zA-Z0-9]+$/).optional(),
+  LIVEKIT_VOICE_PROFILES: json(z.record(z.string(), z.strictObject({
+    id: z.string().regex(/^[a-zA-Z0-9_-]+$/), version: z.number().int().positive(),
+  }))).default({}),
+  LIVEKIT_RING_SECONDS: z.coerce.number().int().min(5).max(60).default(25),
+  VOICE_OPENROUTER_MODEL: z.string().regex(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._:-]+$/).optional(),
+  VOICE_INTERNAL_PORT: z.coerce.number().int().min(1).max(65535).default(8081),
   MCP_CLIENTS: json(clients).default([]),
   MCP_PUBLIC_URL: https.refine(value => new URL(value).pathname === '/mcp').optional(),
   MCP_OAUTH_APPROVAL_HASH: z.string().regex(/^[a-f0-9]{64}$/).optional(),
@@ -66,9 +83,15 @@ export function readConfig(environment = process.env): Config {
   if (config.MCP_OAUTH_APPROVAL_HASH && (!config.MCP_PUBLIC_URL || oauthFields.slice(1).some(Boolean))) {
     throw new Error('Incomplete MCP OAuth configuration: built-in OAuth requires MCP_PUBLIC_URL and its own approval hash');
   }
-  if (config.ENABLE_OUTBOUND && (!config.OUTBOUND_ALLOWED_NUMBERS.length || !config.SIP_FROM_NUMBER ||
-    !config.RETELL_API_KEY || !Object.keys(config.RETELL_AGENT_PROFILES).length || !config.CODEX_HOME)) {
-    throw new Error('Outbound requires a destination allowlist, SIP caller ID, Retell profiles and credentials, and a dedicated CODEX_HOME');
+  if (config.REASONING_PROVIDER !== 'codex') throw new Error('Invalid configuration: OpenRouter reasoning requires the later reasoning milestone');
+  if (config.ENABLE_OUTBOUND) {
+    const ready = config.VOICE_RUNTIME === 'retell'
+      ? config.RETELL_API_KEY && Object.keys(config.RETELL_AGENT_PROFILES).length
+      : config.LIVEKIT_URL && config.LIVEKIT_API_KEY && config.LIVEKIT_API_SECRET && config.LIVEKIT_AGENT_TOKEN_SECRET &&
+        config.LIVEKIT_OUTBOUND_TRUNK_ID && config.VOICE_OPENROUTER_MODEL && Object.keys(config.LIVEKIT_VOICE_PROFILES).length;
+    if (!config.OUTBOUND_ALLOWED_NUMBERS.length || !config.SIP_FROM_NUMBER || !ready || !config.CODEX_HOME) {
+      throw new Error('Outbound requires a destination allowlist, SIP caller ID, selected runtime configuration, and a dedicated CODEX_HOME');
+    }
   }
   if (Boolean(config.CODEX_UID) !== Boolean(config.CODEX_GID)) throw new Error('Configure both CODEX_UID and CODEX_GID');
   return config;

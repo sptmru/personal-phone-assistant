@@ -4,7 +4,8 @@ import { registerMcp } from './adapters/mcp.js';
 import { readEvent, readInvocation, verifyRetell } from './adapters/retell.js';
 import type { Config } from './config.js';
 import type { Store } from './store.js';
-import { awaitBlocking, Tasks } from './tasks.js';
+import { Tasks } from './tasks.js';
+import { Consultations } from './consultations.js';
 
 function decodeProviderBody(body: string) {
   try { return JSON.parse(body) as unknown; } catch { return undefined; }
@@ -23,6 +24,7 @@ export function buildApi(store: Store, config: Config) {
     catch { return reply.code(503).send({ status: 'unavailable' }); }
   });
   registerMcp(app, new Tasks(store, config), config);
+  const consultations = new Consultations(store, config);
   void app.register(async provider => {
     provider.removeContentTypeParser('application/json');
     provider.addContentTypeParser('application/json', { parseAs: 'string', bodyLimit: 2_000_000 }, (_req, body, done) => done(null, body));
@@ -44,15 +46,7 @@ export function buildApi(store: Store, config: Config) {
       const { facts, mode, question, excerpt, requestKey } = invocation;
       // A valid in-call invocation can establish correlation ahead of the start webhook.
       if (!await store.recordVoice(facts)) return reply.code(200).send({ status: 'unavailable' });
-      const budget = mode === 'blocking' ? config.CONSULT_BLOCKING_MS : config.CONSULT_BACKGROUND_MS;
-      const item = await store.createConsultation(facts, mode, question, excerpt, budget, requestKey);
-      if (!item) return { status: 'unavailable' };
-      if (mode === 'background') return { status: 'queued' };
-      const disconnected = new AbortController();
-      const onClose = () => disconnected.abort();
-      reply.raw.once('close', onClose);
-      try { return await awaitBlocking(store, item, disconnected.signal); }
-      finally { reply.raw.off('close', onClose); }
+      return consultations.request(facts, mode, question, excerpt, requestKey, reply, 'retell');
     });
   });
   return app;
