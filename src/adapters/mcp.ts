@@ -6,10 +6,12 @@ import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 import { taskInput, TaskError } from '../domain.js';
 import type { CallAttempt, CallTask } from '../domain.js';
+import { callScopes } from '../config.js';
 import type { Config, Scope } from '../config.js';
 import type { Tasks } from '../tasks.js';
+import { installOwnerOAuth } from './owner-oauth.js';
 
-const scopes: Scope[] = ['calls:read', 'calls:write'];
+const scopes = [...callScopes];
 interface ClientIdentity { id: string; scopes: Scope[] }
 const digest = (token: string) => createHash('sha256').update(token).digest();
 const taskId = z.object({ taskId: z.uuid() });
@@ -77,10 +79,13 @@ function serveTools(tasks: Tasks, client: ClientIdentity) {
 export function registerMcp(app: FastifyInstance, tasks: Tasks, config: Config) {
   const clients = config.MCP_CLIENTS.map(({ id, token, scopes }) => ({ id, digest: digest(token), scopes }));
   const { MCP_PUBLIC_URL: resource, MCP_OAUTH_ISSUER: issuer, MCP_OAUTH_JWKS_URL: jwksUrl } = config;
+  const ownerOAuth = resource && config.MCP_OAUTH_APPROVAL_HASH
+    ? installOwnerOAuth(app, tasks.store.pool, resource, config.MCP_OAUTH_APPROVAL_HASH) : undefined;
+  const authorizationServer = ownerOAuth?.issuer ?? issuer;
   const jwks = jwksUrl ? createRemoteJWKSet(new URL(jwksUrl), { timeoutDuration: 3000 }) : undefined;
   const resourceMetadata = resource ? new URL('/.well-known/oauth-protected-resource/mcp', resource).href : undefined;
-  if (resource && issuer) {
-    const metadata = { resource, authorization_servers: [issuer], scopes_supported: scopes, bearer_methods_supported: ['header'] };
+  if (resource && authorizationServer) {
+    const metadata = { resource, authorization_servers: [authorizationServer], scopes_supported: scopes, bearer_methods_supported: ['header'] };
     app.get('/.well-known/oauth-protected-resource/mcp', async () => metadata);
     app.get('/.well-known/oauth-protected-resource', async () => metadata);
   }
@@ -90,6 +95,12 @@ export function registerMcp(app: FastifyInstance, tasks: Tasks, config: Config) 
     const hash = digest(token);
     const staticClient = clients.find(entry => timingSafeEqual(hash, entry.digest));
     if (staticClient) return staticClient;
+    if (ownerOAuth) {
+      try {
+        const grant = await ownerOAuth.verifyAccessToken(token);
+        return { id: `oauth:${ownerOAuth.issuer}:${grant.clientId}`, scopes: scopes.filter(scope => grant.scopes.includes(scope)) };
+      } catch { return; }
+    }
     if (!jwks || !issuer || !resource) return;
     try {
       const { payload } = await jwtVerify(token, jwks, { issuer, audience: resource,
@@ -108,7 +119,7 @@ export function registerMcp(app: FastifyInstance, tasks: Tasks, config: Config) 
     if (origin && (!resource || origin !== new URL(resource).origin)) return reply.code(403).send({ error: 'Origin not allowed' });
     const client = await authenticate(req.headers.authorization);
     if (!client) {
-      const challenge = resourceMetadata && issuer
+      const challenge = resourceMetadata && authorizationServer
         ? `Bearer resource_metadata="${resourceMetadata}", scope="${scopes.join(' ')}"` : 'Bearer';
       return reply.header('WWW-Authenticate', challenge).code(401).send({ error: 'Unauthorized' });
     }

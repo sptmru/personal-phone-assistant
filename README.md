@@ -37,7 +37,17 @@ url = "http://127.0.0.1:8080/mcp"
 bearer_token_env_var = "PHONE_MCP_BEARER"
 ```
 
-For ChatGPT, use the public HTTPS MCP URL with OAuth and an existing authorization server. Configure `MCP_PUBLIC_URL`, `MCP_OAUTH_ISSUER`, `MCP_OAUTH_JWKS_URL`, `MCP_OAUTH_OWNER_SUB` and `MCP_OAUTH_CLIENT_IDS`. The authorization server must support PKCE S256 and the client registration mode configured in ChatGPT. Issue signed JWT access tokens with the exact MCP URL in `aud`, the owner's `sub`, an allowlisted `client_id` or `azp`, `exp`, and `scope` with `calls:read` and/or `calls:write`. Register ChatGPT's redirect URI using its connection settings. API metadata is at `/.well-known/oauth-protected-resource/mcp`. See the [OpenAI OAuth setup](https://developers.openai.com/plugins/build/auth).
+## Connect ChatGPT
+
+The built-in OAuth server uses ChatGPT dynamic client registration, S256 PKCE and an explicit owner approval page. Set `MCP_PUBLIC_URL` to the canonical public HTTPS `/mcp` URL. Generate a separate high-entropy approval password on the host. Store its SHA-256 digest in `MCP_OAUTH_APPROVAL_HASH` and keep the password itself in a private local file. On the existing deployment, the password is in `.env.oauth-owner` with mode `0600`.
+
+1. In ChatGPT Plugins, select **Add custom MCP server** and enter `https://personal-phone-assistant.sptm.online/mcp`.
+2. Select **OAuth** and **Dynamic client registration** if asked. On the authorization page served by `personal-phone-assistant.sptm.online`, enter the owner approval password from the server (`cat .env.oauth-owner`). Enter it only on the approval page.
+3. Use `list_call_tasks` for the first check. The OAuth flow discovers the resource at `/.well-known/oauth-protected-resource/mcp` and finds the issuer metadata at `/.well-known/oauth-authorization-server`. See the [ChatGPT connection guide](https://developers.openai.com/api/docs/guides/custom-mcp-server).
+
+PostgreSQL persists registered clients and grants. Access tokens last one hour and refresh tokens rotate with a 30-day lifetime. Revocation ends the selected grant. The OAuth connection does not change `ENABLE_OUTBOUND` or the destination allowlist.
+
+The API also supports an external authorization server. To select that mode, configure `MCP_OAUTH_ISSUER`, `MCP_OAUTH_JWKS_URL`, `MCP_OAUTH_OWNER_SUB` and `MCP_OAUTH_CLIENT_IDS` with the public MCP URL. That issuer must support S256 PKCE and sign access tokens for the exact MCP URL as `aud`, with the configured owner in `sub`, the allowlisted `client_id` or `azp`, an expiration and the requested call scopes. The two issuer modes share the protected resource metadata URL. See the [OpenAI OAuth requirements](https://developers.openai.com/plugins/build/auth).
 
 ## Verification
 

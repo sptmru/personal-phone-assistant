@@ -9,6 +9,7 @@ import type { CallAttempt, CallTask, Consultation, ConsultationMode, TaskInput, 
 const canceled: TaskResult = { outcome: 'cancelled', summary: 'Cancellation completed.', evidence: [] };
 const endedWithoutCall: TaskResult = { outcome: 'inconclusive', summary: 'The task expired before dialing.', evidence: [] };
 const stateOrder = { starting: 0, uncertain: 0, dialing: 1, active: 2, ended: 3 } as const;
+const migrations = ['001_initial.sql', '002_oauth.sql'];
 
 export class Store {
   readonly pool: Pool;
@@ -36,9 +37,14 @@ export class Store {
     await this.transaction(async db => {
       await db.query('SELECT pg_advisory_xact_lock(810601)');
       await db.query('CREATE TABLE IF NOT EXISTS migrations (version integer PRIMARY KEY)');
-      if ((await db.query('SELECT 1 FROM migrations WHERE version = 1')).rowCount) return;
-      await db.query(await readFile(new URL('../migrations/001_initial.sql', import.meta.url), 'utf8'));
-      await db.query('INSERT INTO migrations VALUES (1)');
+      const applied = await db.query<{ version: number }>('SELECT version FROM migrations');
+      const versions = new Set(applied.rows.map(row => row.version));
+      for (const [index, file] of migrations.entries()) {
+        const version = index + 1;
+        if (versions.has(version)) continue;
+        await db.query(await readFile(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
+        await db.query('INSERT INTO migrations VALUES ($1)', [version]);
+      }
     });
   }
 

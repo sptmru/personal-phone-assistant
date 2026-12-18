@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { phoneNumber } from './domain.js';
 
-const scope = z.enum(['calls:read', 'calls:write']);
+export const callScopes = ['calls:read', 'calls:write'] as const;
+const scope = z.enum(callScopes);
 const json = <T extends z.ZodType>(schema: T) => z.string().transform((value, ctx) => {
   try { return JSON.parse(value) as unknown; }
   catch { ctx.addIssue({ code: 'custom', message: 'Expected JSON' }); return z.NEVER; }
@@ -37,6 +38,7 @@ const schema = z.object({
   }))).default({}),
   MCP_CLIENTS: json(clients).default([]),
   MCP_PUBLIC_URL: https.refine(value => new URL(value).pathname === '/mcp').optional(),
+  MCP_OAUTH_APPROVAL_HASH: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   MCP_OAUTH_ISSUER: https.optional(),
   MCP_OAUTH_JWKS_URL: https.optional(),
   MCP_OAUTH_OWNER_SUB: secret,
@@ -61,6 +63,9 @@ export function readConfig(environment = process.env): Config {
   const oauthFields = [config.MCP_PUBLIC_URL, config.MCP_OAUTH_ISSUER, config.MCP_OAUTH_JWKS_URL,
     config.MCP_OAUTH_OWNER_SUB, config.MCP_OAUTH_CLIENT_IDS.length];
   if (oauthFields.slice(1).some(Boolean) && !oauthFields.every(Boolean)) throw new Error('Incomplete MCP OAuth configuration');
+  if (config.MCP_OAUTH_APPROVAL_HASH && (!config.MCP_PUBLIC_URL || oauthFields.slice(1).some(Boolean))) {
+    throw new Error('Incomplete MCP OAuth configuration: built-in OAuth requires MCP_PUBLIC_URL and its own approval hash');
+  }
   if (config.ENABLE_OUTBOUND && (!config.OUTBOUND_ALLOWED_NUMBERS.length || !config.SIP_FROM_NUMBER ||
     !config.RETELL_API_KEY || !Object.keys(config.RETELL_AGENT_PROFILES).length || !config.CODEX_HOME)) {
     throw new Error('Outbound requires a destination allowlist, SIP caller ID, Retell profiles and credentials, and a dedicated CODEX_HOME');
