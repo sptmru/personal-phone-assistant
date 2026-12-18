@@ -1,0 +1,76 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: phone_assistant
+      POSTGRES_USER: phone_assistant
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-only-change-me}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U phone_assistant -d phone_assistant]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      target: app
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://phone_assistant:local-only-change-me@db:5432/phone_assistant}
+      HTTP_PORT: ${HTTP_PORT:-8080}
+      ENABLE_OUTBOUND: ${ENABLE_OUTBOUND:-false}
+      OUTBOUND_ALLOWED_NUMBERS: ${OUTBOUND_ALLOWED_NUMBERS:-[]}
+      OUTBOUND_MAX_DURATION_SECONDS: ${OUTBOUND_MAX_DURATION_SECONDS:-120}
+      DEFAULT_IDENTITY: ${DEFAULT_IDENTITY:-}
+      CARRIER_LABEL: ${CARRIER_LABEL:-twilio-sip}
+      SIP_FROM_NUMBER: ${SIP_FROM_NUMBER:-}
+      RETELL_API_KEY: ${RETELL_API_KEY:-}
+      RETELL_AGENT_PROFILES: ${RETELL_AGENT_PROFILES:-{}}
+      MCP_CLIENTS: ${MCP_CLIENTS:-[]}
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
+      MCP_OAUTH_ISSUER: ${MCP_OAUTH_ISSUER:-}
+      MCP_OAUTH_JWKS_URL: ${MCP_OAUTH_JWKS_URL:-}
+      MCP_OAUTH_OWNER_SUB: ${MCP_OAUTH_OWNER_SUB:-}
+      MCP_OAUTH_CLIENT_IDS: ${MCP_OAUTH_CLIENT_IDS:-[]}
+      CONSULT_BLOCKING_MS: ${CONSULT_BLOCKING_MS:-10000}
+      CONSULT_BACKGROUND_MS: ${CONSULT_BACKGROUND_MS:-30000}
+      CODEX_HOME: /var/lib/ppa-codex
+      CODEX_MODEL: ${CODEX_MODEL:-}
+    ports:
+      - '${HTTP_BIND_ADDRESS:-127.0.0.1}:${HTTP_PORT:-8080}:${HTTP_PORT:-8080}'
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, 'fetch("http://127.0.0.1:" + process.env.HTTP_PORT + "/healthz").then(response => { process.exitCode = response.ok ? 0 : 1 }).catch(() => { process.exitCode = 1 })']
+      interval: 5s
+      timeout: 2s
+      retries: 10
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      target: worker
+    init: true
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://phone_assistant:local-only-change-me@db:5432/phone_assistant}
+      ENABLE_OUTBOUND: ${ENABLE_OUTBOUND:-false}
+      OUTBOUND_ALLOWED_NUMBERS: ${OUTBOUND_ALLOWED_NUMBERS:-[]}
+      SIP_FROM_NUMBER: ${SIP_FROM_NUMBER:-}
+      RETELL_API_KEY: ${RETELL_API_KEY:-}
+      RETELL_AGENT_PROFILES: ${RETELL_AGENT_PROFILES:-{}}
+      CODEX_MODEL: ${CODEX_MODEL:-}
+    volumes:
+      - codex_state:/var/lib/ppa-codex
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  codex_state:

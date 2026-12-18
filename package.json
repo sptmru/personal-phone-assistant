@@ -1,0 +1,33 @@
+{
+  "name": "personal-phone-assistant",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/main.js api",
+    "worker": "node dist/main.js worker",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "probe:codex": "npm run build && node dist/codex/probe.js",
+    "probe:retell": "npm run build && node scripts/probe-retell.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "ajv": "8.20.0",
+    "fastify": "5.12.10",
+    "jose": "6.3.1",
+    "pg": "8.23.1",
+    "re2-wasm": "1.0.2",
+    "retell-sdk": "6.2.30",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/pg": "8.23.1",
+    "typescript": "7.1.2"
+  }
+}
