@@ -99,7 +99,7 @@ export class PostgresTasks implements TaskStore {
 			await tx.insert(outbox).values({
 				taskId: task.id,
 				operationKey: `task:${task.id}:execute`,
-				type: mode === "live-test" ? "LIVE_OUTBOUND" : "TASK_EXECUTE",
+				type: mode === "local-test" ? "TASK_EXECUTE" : "LIVE_OUTBOUND",
 				startAfter: notBefore,
 			});
 			return task;
@@ -145,10 +145,14 @@ export class PostgresTasks implements TaskStore {
 			if (!task || terminal(task.state)) return task;
 			const cancelled = result(
 				"UNKNOWN",
-				task.mode === "live-test" && task.state === "RUNNING"
+				task.mode !== "local-test" &&
+					task.actorId !== "inbound-owner" &&
+					task.state === "RUNNING"
 					? "Task cancelled. Call termination is pending."
 					: "Cancellation completed.",
-				task.mode === "live-test" && task.state === "RUNNING"
+				task.mode !== "local-test" &&
+					task.actorId !== "inbound-owner" &&
+					task.state === "RUNNING"
 					? ["CALL_TERMINATION_PENDING"]
 					: [],
 			);

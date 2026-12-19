@@ -1214,3 +1214,73 @@ test("approved call parameters are rechecked with the policy of the restarted wo
 		await next?.stop();
 	}
 });
+
+test("production calls an authenticated explicit E.164 destination without a fixture allowlist and enforces the task budget", async () => {
+	const api = await buildApi(db.db, {
+		...config(),
+		APP_MODE: "production",
+		OUTBOUND_ALLOWED_NUMBERS: [],
+	});
+	const provider = approvedProvider();
+	const service = new LiveOutboundWorker(
+		new OutboundStore(db.db),
+		provider,
+		{
+			mode: "production",
+			durationSeconds: 60,
+			maxCalls: 5,
+			productionBudget: {
+				centsPerMinute: 60,
+				taskCents: 90,
+				dailyCents: 150,
+				monthlyCents: 300,
+				timeZone: "Asia/Yerevan",
+			},
+		},
+		logger,
+	);
+	const worker = await startQueueWorker(
+		url,
+		db.db,
+		logger,
+		false,
+		service,
+		undefined,
+		30,
+		true,
+	);
+	try {
+		const targets = ["+12025550180", "+12025550181"];
+		const result = await api.inject({
+			method: "POST",
+			url: "/v2/tasks",
+			headers,
+			payload: {
+				objective: "Production routing fixture",
+				contacts: targets.map((phone) => ({ phone })),
+			},
+		});
+		expect(result.statusCode).toBe(202);
+		const { task_id: id } = result.json<{ task_id: string }>();
+		await state(id).toBe("COMPLETED");
+		expect(provider.create.mock.calls.map(([phone]) => phone)).toEqual([
+			targets[0],
+		]);
+		const [task] = await db.db.select().from(tasks).where(eq(tasks.id, id));
+		expect(task).toMatchObject({
+			mode: "production",
+			result: {
+				limitations: expect.arrayContaining(["OUTBOUND_BUDGET_EXHAUSTED"]),
+			},
+		});
+		expect(
+			(await db.db.select().from(operations)).map(
+				({ estimateCents }) => estimateCents,
+			),
+		).toEqual([60]);
+		expect((await api.inject({ url: "/readyz" })).statusCode).toBe(200);
+	} finally {
+		await api.close();
+		await worker.stop();
+	}
+});

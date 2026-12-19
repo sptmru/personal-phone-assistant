@@ -17,7 +17,7 @@ export class Tasks {
 		private readonly store: TaskStore,
 		private readonly admission: {
 			enabled: boolean;
-			allowedNumbers: readonly string[];
+			allowedNumbers: readonly string[] | null;
 			mode?: ExecutionMode;
 			reasoningBackends?: readonly string[];
 			maxCalls?: number;
@@ -31,29 +31,24 @@ export class Tasks {
 		options: { idempotencyKey?: string; notBefore?: Date; deadline?: Date },
 	) {
 		requireScope(actor, "calls:write");
+		const mode = this.admission.mode ?? "local-test";
 		const now = this.clock();
 		const notBefore = options.notBefore ?? now;
-		const liveWindowEnd = now.getTime() + 600_000;
-		const deadline =
-			options.deadline ??
-			new Date(
-				this.admission.mode === "live-test"
-					? liveWindowEnd
-					: now.getTime() + 86_400_000,
-			);
+		const liveWindowEnd =
+			now.getTime() + (mode === "live-test" ? 600_000 : 86_400_000);
+		const deadline = options.deadline ?? new Date(liveWindowEnd);
 		return this.store.create({
 			actorId: actor.id,
 			idempotencyKey: options.idempotencyKey ?? randomUUID(),
 			request,
 			notBefore,
 			deadline,
-			mode: this.admission.mode ?? "local-test",
+			mode,
 			checkAdmission: () => {
 				if (
 					deadline <= notBefore ||
 					deadline <= now ||
-					(this.admission.mode === "live-test" &&
-						deadline.getTime() > liveWindowEnd)
+					(mode !== "local-test" && deadline.getTime() > liveWindowEnd)
 				)
 					throw new AppError(
 						"INVALID_WINDOW",
@@ -71,7 +66,7 @@ export class Tasks {
 					: (request.contacts ?? []).map((contact) => contact.phone);
 				const callCount = outboundPlan(request).length;
 				if (
-					this.admission.mode === "live-test" &&
+					mode !== "local-test" &&
 					(callCount < 1 ||
 						callCount > (this.admission.maxCalls ?? 1) ||
 						(request.reasoning_backend &&
@@ -83,14 +78,20 @@ export class Tasks {
 						(request.trunk && request.trunk !== "default"))
 				) {
 					throw new AppError(
-						"UNSUPPORTED_LIVE_TEST_REQUEST",
+						mode === "production"
+							? "UNSUPPORTED_LIVE_REQUEST"
+							: "UNSUPPORTED_LIVE_TEST_REQUEST",
 						422,
-						"The call plan exceeds the live test limits or uses an unavailable backend, profile, or trunk.",
+						mode === "production"
+							? "The call plan exceeds the production limits or uses an unavailable backend, profile, or trunk."
+							: "The call plan exceeds the live test limits or uses an unavailable backend, profile, or trunk.",
 					);
 				}
 				if (
 					phones.some(
-						(number) => !this.admission.allowedNumbers.includes(number),
+						(number) =>
+							this.admission.allowedNumbers !== null &&
+							!this.admission.allowedNumbers.includes(number),
 					)
 				) {
 					throw new AppError(

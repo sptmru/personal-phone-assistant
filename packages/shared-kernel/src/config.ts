@@ -47,7 +47,9 @@ const configSchema = z.object({
 		.refine(
 			(value) => /^[a-z]+:/i.test(value) && /^postgres(?:ql)?:/i.test(value),
 		),
-	APP_MODE: z.enum(["disabled", "local-test", "live-test"]).default("disabled"),
+	APP_MODE: z
+		.enum(["disabled", "local-test", "live-test", "production"])
+		.default("disabled"),
 	HTTP_HOST: z.string().min(1).default("127.0.0.1"),
 	HTTP_PORT: z.coerce.number().int().min(1).max(65535).default(8080),
 	LOG_LEVEL: z
@@ -70,8 +72,31 @@ const configSchema = z.object({
 		.number()
 		.int()
 		.min(15)
-		.max(90)
+		.max(900)
 		.default(60),
+	INBOUND_DAILY_MAX_CALLS: z.coerce
+		.number()
+		.int()
+		.positive()
+		.max(1000)
+		.default(50),
+	TELEPHONY_BUDGET_TIMEZONE: z
+		.string()
+		.refine((value) => {
+			try {
+				new Intl.DateTimeFormat("en", { timeZone: value });
+				return true;
+			} catch {
+				return false;
+			}
+		})
+		.default("Asia/Yerevan"),
+	OUTBOUND_PRODUCTION_MAX_CALLS_PER_TASK: z.coerce
+		.number()
+		.int()
+		.min(1)
+		.max(5)
+		.default(5),
 	OPENAI_WEBHOOK_SECRET: z
 		.string()
 		.regex(/^whsec_[A-Za-z0-9+/]+={0,2}$/)
@@ -163,18 +188,26 @@ export function readConfig(
 			"The OpenAI webhook requires Live call control credentials",
 		);
 	}
-	if (
-		config.ENABLE_INBOUND &&
-		(config.APP_MODE !== "live-test" ||
-			!config.OPENAI_INBOUND_API_KEY ||
-			!config.INBOUND_TEST_WINDOW ||
-			!config.INBOUND_ROUTES.length ||
-			!config.INBOUND_ALLOWED_CALLERS.length)
-	) {
-		throw new Error(
-			"Inbound live test requires signed ingress, routes, approved callers and a test window",
-		);
+	if (config.ENABLE_INBOUND) {
+		if (!config.OPENAI_INBOUND_API_KEY || !config.INBOUND_ROUTES.length) {
+			throw new Error(
+				"Enabled inbound requires Live credentials and a DID route",
+			);
+		}
+		if (
+			config.APP_MODE === "live-test" &&
+			(!config.INBOUND_TEST_WINDOW ||
+				!config.INBOUND_ALLOWED_CALLERS.length ||
+				config.INBOUND_MAX_DURATION_SECONDS > 90)
+		) {
+			throw new Error(
+				"Inbound live test requires approved callers, a test window and a duration of at most 90 seconds",
+			);
+		}
+		if (config.APP_MODE !== "live-test" && config.APP_MODE !== "production")
+			throw new Error("Inbound requires a Live runtime");
 	}
+
 	if (
 		config.ENABLE_OWNER_REASONING &&
 		(!config.ENABLE_INBOUND ||

@@ -1,7 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { Webhook } from "standardwebhooks";
 import type { Database } from "../../../packages/persistence/src/db.js";
-import { InboundStore } from "../../../packages/persistence/src/inbound-store.js";
+import {
+	type InboundLimits,
+	InboundStore,
+} from "../../../packages/persistence/src/inbound-store.js";
 import type { Config } from "../../../packages/shared-kernel/src/config.js";
 import {
 	inboundDecision,
@@ -15,7 +18,13 @@ export async function registerInbound(
 	config: Config,
 	send?: typeof fetch,
 ) {
-	if (!config.OPENAI_WEBHOOK_SECRET || !config.OPENAI_INBOUND_API_KEY) return;
+	if (!config.OPENAI_WEBHOOK_SECRET || !config.OPENAI_INBOUND_API_KEY) {
+		if (config.ENABLE_INBOUND)
+			throw new Error(
+				"Enabled inbound API requires signed OpenAI ingress credentials",
+			);
+		return;
+	}
 	const verifier = new Webhook(config.OPENAI_WEBHOOK_SECRET);
 	const provider = new LiveCallControl(
 		{
@@ -25,14 +34,22 @@ export async function registerInbound(
 		send,
 	);
 	const store = new InboundStore(db);
-	const limits =
-		config.ENABLE_INBOUND && config.INBOUND_TEST_WINDOW
+	const limits: InboundLimits | undefined = !config.ENABLE_INBOUND
+		? undefined
+		: config.APP_MODE === "production"
 			? {
-					window: config.INBOUND_TEST_WINDOW,
-					maxCalls: config.INBOUND_MAX_CALLS,
+					mode: "production",
+					timeZone: config.TELEPHONY_BUDGET_TIMEZONE,
+					maxCalls: config.INBOUND_DAILY_MAX_CALLS,
 					durationSeconds: config.INBOUND_MAX_DURATION_SECONDS,
 				}
-			: undefined;
+			: config.INBOUND_TEST_WINDOW
+				? {
+						window: config.INBOUND_TEST_WINDOW,
+						maxCalls: config.INBOUND_MAX_CALLS,
+						durationSeconds: config.INBOUND_MAX_DURATION_SECONDS,
+					}
+				: undefined;
 	await app.register(async (scope) => {
 		// Encapsulation preserves the normal JSON parser for REST and MCP.
 		scope.removeContentTypeParser("application/json");
@@ -56,7 +73,10 @@ export async function registerInbound(
 					const proposed = inboundDecision(
 						call,
 						config.INBOUND_ROUTES,
-						config.INBOUND_ALLOWED_CALLERS,
+						config.APP_MODE === "production" &&
+							!config.INBOUND_ALLOWED_CALLERS.length
+							? null
+							: config.INBOUND_ALLOWED_CALLERS,
 						config.INBOUND_OWNER_CALLERS,
 					);
 					const decision = await store.reserve(call, proposed, limits);

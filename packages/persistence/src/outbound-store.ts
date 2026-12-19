@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import { z } from "zod";
+import { phone } from "../../shared-kernel/src/config.js";
 import { approvalJobKey } from "../../task-management/src/pending-action.js";
 import {
 	outboundJobKey,
@@ -49,13 +50,24 @@ type NewCall = {
 	objective: string;
 	backend?: Backend;
 };
-export type LiveLimits = {
-	numbers: readonly string[];
-	maxCalls: number;
-	durationSeconds: number;
-	budgetCents: number;
-	reservationCents: number;
-};
+export type LiveLimits = { maxCalls: number; durationSeconds: number } & (
+	| {
+			mode?: "live-test";
+			numbers: readonly string[];
+			budgetCents: number;
+			reservationCents: number;
+	  }
+	| {
+			mode: "production";
+			productionBudget: {
+				dailyCents: number;
+				monthlyCents: number;
+				taskCents: number;
+				centsPerMinute: number;
+				timeZone: string;
+			};
+	  }
+);
 
 const duration = z.object({
 	executionConstraints: z
@@ -174,7 +186,7 @@ export class OutboundStore {
 				.where(eq(tasks.id, job.taskId))
 				.for("update");
 			if (
-				task?.mode !== "live-test" ||
+				task?.mode !== (limits.mode ?? "live-test") ||
 				(task.state !== "QUEUED" && task.state !== "RUNNING") ||
 				task.cancellationRequested
 			)
@@ -214,14 +226,56 @@ export class OutboundStore {
 			} else if (task.state !== "QUEUED") return;
 			const plan = outboundPlan(task.request);
 			const number = plan[index];
-			const allowed = number && limits.numbers.includes(number);
+			const allowed =
+				number &&
+				(limits.mode === "production"
+					? phone.safeParse(number).success
+					: limits.numbers.includes(number));
+			const policy =
+				limits.mode === "production" ? limits.productionBudget : undefined;
+			const options = duration.parse(task.request.fields);
+			const maxDurationSeconds = Math.min(
+				limits.durationSeconds,
+				options.constraints?.max_call_duration_seconds ?? Infinity,
+				options.executionConstraints?.maxDurationSeconds ?? Infinity,
+			);
+			const stopAt = new Date(
+				Math.min(
+					task.deadline.getTime(),
+					now.getTime() + 1_000 * maxDurationSeconds,
+				),
+			);
+			const reservationCents =
+				limits.mode === "production"
+					? Math.max(
+							1,
+							Math.ceil((stopAt.getTime() - now.getTime()) / 60_000),
+						) * limits.productionBudget.centsPerMinute
+					: limits.reservationCents;
 			const [budget] = (
-				await tx.execute<{ allocated: number; active: boolean }>(sql`
+				await tx.execute<{
+					allocated: number;
+					active: boolean;
+					day: number;
+					month: number;
+					task: number;
+				}>(sql`
 				select coalesce(sum(estimate_cents), 0)::float8 as allocated,
+					coalesce(sum(estimate_cents) filter (where created_at >= (date_trunc('day', now() at time zone ${policy?.timeZone ?? "UTC"}) at time zone ${policy?.timeZone ?? "UTC"})), 0)::float8 as day,
+					coalesce(sum(estimate_cents) filter (where created_at >= (date_trunc('month', now() at time zone ${policy?.timeZone ?? "UTC"}) at time zone ${policy?.timeZone ?? "UTC"})), 0)::float8 as month,
+					coalesce(sum(estimate_cents) filter (where task_id = ${task.id}), 0)::float8 as task,
 					(coalesce(bool_or(active_slot is not null), false) or exists (select 1 from ${inboundCalls} where active_slot is not null)) as active
 					from operations where type = ${liveType}
 			`)
 			).rows;
+			const affordable =
+				limits.mode === "production"
+					? budget.day + reservationCents <=
+							limits.productionBudget.dailyCents &&
+						budget.month + reservationCents <=
+							limits.productionBudget.monthlyCents &&
+						budget.task + reservationCents <= limits.productionBudget.taskCents
+					: budget.allocated + reservationCents <= limits.budgetCents;
 			const remaining = task.deadline.getTime() - now.getTime();
 			const reason =
 				remaining <= 8_000
@@ -232,8 +286,7 @@ export class OutboundStore {
 							? "DESTINATION_FORBIDDEN"
 							: budget.active
 								? "OUTBOUND_CAPACITY_HELD"
-								: budget.allocated + limits.reservationCents >
-										limits.budgetCents
+								: !affordable
 									? "OUTBOUND_BUDGET_EXHAUSTED"
 									: undefined;
 			if (reason || !number) {
@@ -245,23 +298,11 @@ export class OutboundStore {
 				await this.stopPlan(tx, task, reason ?? "DESTINATION_FORBIDDEN");
 				return;
 			}
-			const options = duration.parse(task.request.fields);
-			const maxDurationSeconds = Math.min(
-				limits.durationSeconds,
-				options.constraints?.max_call_duration_seconds ?? Infinity,
-				options.executionConstraints?.maxDurationSeconds ?? Infinity,
-			);
 			const parameters = {
 				number,
 				trunk: task.request.trunk ?? "default",
 				maxDurationSeconds,
 			};
-			const stopAt = new Date(
-				Math.min(
-					task.deadline.getTime(),
-					now.getTime() + 1_000 * maxDurationSeconds,
-				),
-			);
 			if (stopAt.getTime() - now.getTime() <= 8_000) {
 				if (approval)
 					await tx
@@ -272,17 +313,15 @@ export class OutboundStore {
 				return;
 			}
 			if (supervised && !approval) {
-				await tx
-					.insert(pendingActions)
-					.values({
-						taskId: task.id,
-						operationKey,
-						parameters,
-						state: "PENDING",
-						expiresAt: new Date(
-							Math.min(task.deadline.getTime(), now.getTime() + 300_000),
-						),
-					});
+				await tx.insert(pendingActions).values({
+					taskId: task.id,
+					operationKey,
+					parameters,
+					state: "PENDING",
+					expiresAt: new Date(
+						Math.min(task.deadline.getTime(), now.getTime() + 300_000),
+					),
+				});
 				await updateTask(tx, task, "WAITING_USER", "DIAL_APPROVAL_REQUESTED");
 				return;
 			}
@@ -327,7 +366,7 @@ export class OutboundStore {
 					attemptId: attempt.id,
 					state: "IN_FLIGHT",
 					activeSlot: 1,
-					estimateCents: limits.reservationCents,
+					estimateCents: reservationCents,
 					leaseOwner: owner,
 					leaseUntil: lease(),
 					stopAt,

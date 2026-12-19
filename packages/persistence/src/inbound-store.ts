@@ -8,11 +8,10 @@ import { publishInboundMessage, scheduleOwnerReasoning } from "./task-store.js";
 import type { Database, Transaction } from "./db.js";
 import { inboundCalls, inbox, operations, workers } from "./schema.js";
 
-export type InboundLimits = {
-	window: string;
-	maxCalls: number;
-	durationSeconds: number;
-};
+export type InboundLimits = { maxCalls: number; durationSeconds: number } & (
+	| { mode?: "live-test"; window: string }
+	| { mode: "production"; timeZone: string }
+);
 type DecisionState = "APPLIED" | "FAILED" | "UNKNOWN";
 const maxCleanupAttempts = 4;
 
@@ -69,13 +68,17 @@ export class InboundStore {
 						ownerReady: boolean;
 						ownerAttempts: number;
 					}>(sql`
-						select exists(select 1 from ${workers} where inbound and heartbeat_at > now() - interval '5 seconds') ready,
-							exists(select 1 from ${workers} where inbound_owner and heartbeat_at > now() - interval '5 seconds') "ownerReady",
+						select exists(select 1 from ${workers} where mode = ${limits.mode ?? "live-test"} and inbound and heartbeat_at > now() - interval '5 seconds') ready,
+							exists(select 1 from ${workers} where mode = ${limits.mode ?? "live-test"} and inbound_owner and heartbeat_at > now() - interval '5 seconds') "ownerReady",
 							(select count(*)::int from ${inboundCalls} where mode = 'owner' and caller = ${call.caller ?? null}
 							 and created_at >= now() - interval '10 minutes') "ownerAttempts",
 							(exists(select 1 from ${operations} where active_slot is not null) or
 							 exists(select 1 from ${inboundCalls} where active_slot is not null)) occupied,
-							(select count(*)::int from ${inboundCalls} where test_window = ${limits.window}) used`);
+							(select count(*)::int from ${inboundCalls} where ${
+								limits.mode === "production"
+									? sql`test_window is null and action = 'accept' and created_at >= (date_trunc('day', now() at time zone ${limits.timeZone}) at time zone ${limits.timeZone})`
+									: sql`test_window = ${limits.window}`
+							}) used`);
 					if (!admission.ready)
 						decision = {
 							action: "reject",
@@ -103,7 +106,9 @@ export class InboundStore {
 							status: 486,
 							reason: admission.occupied
 								? "CAPACITY_HELD"
-								: "TEST_LIMIT_REACHED",
+								: limits.mode === "production"
+									? "DAILY_LIMIT_REACHED"
+									: "TEST_LIMIT_REACHED",
 						};
 					}
 				}
@@ -117,7 +122,7 @@ export class InboundStore {
 							did: decision.route.did,
 							trunk: decision.route.trunk,
 							mode: decision.route.mode,
-							window: limits.window,
+							window: limits.mode === "production" ? null : limits.window,
 							activeSlot: 1,
 							stopAt: new Date(Date.now() + limits.durationSeconds * 1000),
 						}

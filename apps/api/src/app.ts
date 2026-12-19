@@ -55,9 +55,13 @@ export async function buildApi(
 	const actions = new PendingActions(db);
 	const tasks = new Tasks(store, {
 		enabled: config.APP_MODE !== "disabled" && config.ENABLE_OUTBOUND,
-		mode: config.APP_MODE === "live-test" ? "live-test" : "local-test",
-		allowedNumbers: config.OUTBOUND_ALLOWED_NUMBERS,
-		maxCalls: config.OUTBOUND_LIVE_MAX_CALLS_PER_TASK,
+		mode: config.APP_MODE === "disabled" ? "local-test" : config.APP_MODE,
+		allowedNumbers:
+			config.APP_MODE === "production" ? null : config.OUTBOUND_ALLOWED_NUMBERS,
+		maxCalls:
+			config.APP_MODE === "production"
+				? config.OUTBOUND_PRODUCTION_MAX_CALLS_PER_TASK
+				: config.OUTBOUND_LIVE_MAX_CALLS_PER_TASK,
 		reasoningBackends: [
 			...(config.ENABLE_CODEX_REASONING ? ["codex"] : []),
 			...(config.ENABLE_OPENROUTER_REASONING ? ["openrouter"] : []),
@@ -132,7 +136,9 @@ export async function buildApi(
 	app.get("/readyz", async (_request, reply) => {
 		try {
 			const queue =
-				config.APP_MODE === "live-test" ? "live-outbound" : "task-execution";
+				config.APP_MODE === "live-test" || config.APP_MODE === "production"
+					? "live-outbound"
+					: "task-execution";
 			const control = await db.execute<{ ready: boolean }>(sql`
         select exists (select 1 from pgboss.queue where name = ${queue})
           and exists (select 1 from worker_readiness where mode = ${config.APP_MODE}

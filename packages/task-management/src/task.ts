@@ -10,7 +10,7 @@ export const taskStates = [
 ] as const;
 export type TaskState = (typeof taskStates)[number];
 export type Outcome = "SUCCESS" | "PARTIAL" | "UNSUCCESSFUL" | "UNKNOWN";
-export type ExecutionMode = "local-test" | "live-test";
+export type ExecutionMode = "local-test" | "live-test" | "production";
 export type TaskResult = {
 	outcome: Outcome;
 	legacyOutcome?:

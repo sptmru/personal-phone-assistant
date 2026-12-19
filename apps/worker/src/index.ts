@@ -25,7 +25,7 @@ try {
 	await ownerBackend?.checkReady();
 	await live?.backends.codex?.checkReady();
 	const notifications =
-		config.APP_MODE === "live-test" &&
+		(config.APP_MODE === "live-test" || config.APP_MODE === "production") &&
 		config.NOTIFICATION_URL &&
 		config.NOTIFICATION_SECRET &&
 		config.NOTIFICATION_NOT_BEFORE
@@ -68,6 +68,7 @@ try {
 				)
 			: undefined,
 		config.PROVIDER_EVENT_RETENTION_DAYS,
+		config.APP_MODE === "production",
 	);
 
 	let delivering: Promise<void> | undefined;

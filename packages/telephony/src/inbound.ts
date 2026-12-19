@@ -85,17 +85,23 @@ export function verifyIncoming(
 export function inboundDecision(
 	call: IncomingCall,
 	routes: readonly InboundRoute[],
-	allowedCallers: readonly string[],
+	allowedCallers: readonly string[] | null,
 	ownerCallers: readonly string[] = [],
 ): InboundDecision {
 	const route = routes.find(({ did }) => did === call.did);
 	if (!route) return { action: "reject", status: 404, reason: "UNKNOWN_DID" };
 	if (route.mode === "reject")
 		return { action: "reject", status: 603, reason: "ROUTE_REJECTED" };
-	if (!call.caller || !allowedCallers.includes(call.caller)) {
+	if (
+		allowedCallers &&
+		(!call.caller || !allowedCallers.includes(call.caller))
+	) {
 		return { action: "reject", status: 603, reason: "CALLER_NOT_ALLOWED" };
 	}
-	if (route.mode === "owner" && !ownerCallers.includes(call.caller))
+	if (
+		route.mode === "owner" &&
+		(!call.caller || !ownerCallers.includes(call.caller))
+	)
 		return {
 			action: "reject",
 			status: 603,

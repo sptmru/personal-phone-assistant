@@ -159,6 +159,7 @@ export async function startQueueWorker(
 		runOwner(job: TaskJob): Promise<void>;
 	},
 	providerRetentionDays = 30,
+	production = false,
 ) {
 	const queue = new PgBoss({
 		connectionString: url,
@@ -169,6 +170,11 @@ export async function startQueueWorker(
 		logger.error({ errorType: error.name }, "Queue error"),
 	);
 	await queue.start();
+	const mode = production
+		? "production"
+		: live || inbound?.enabled
+			? "live-test"
+			: "local-test";
 	const workerId = randomUUID();
 	const pending = new PendingActions(db);
 	const retention = new Retention(db);
@@ -188,12 +194,12 @@ export async function startQueueWorker(
 			await dispatchOutbox(db, queue);
 			await live?.recover();
 			await inbound?.recover();
-			if (localTest || live || inbound?.enabled) {
+			if (localTest || live || inbound?.enabled || production) {
 				await db
 					.insert(workers)
 					.values({
 						id: workerId,
-						mode: live || inbound?.enabled ? "live-test" : "local-test",
+						mode,
 						inbound: inbound?.enabled ?? false,
 						inboundOwner: inbound?.ownerEnabled ?? false,
 						heartbeatAt: new Date(),
@@ -249,11 +255,7 @@ export async function startQueueWorker(
 	logger.info(
 		{
 			mode:
-				live || inbound?.enabled
-					? "live-test"
-					: localTest
-						? "local-test"
-						: "disabled",
+				localTest || live || inbound?.enabled || production ? mode : "disabled",
 		},
 		"Task queue worker started",
 	);

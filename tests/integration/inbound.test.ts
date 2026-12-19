@@ -874,3 +874,46 @@ test("accepted inbound hangup without a finalization event retains the shared sl
 		await worker.stop();
 	}
 });
+
+test("production accepts the secretary DID without a test caller list and preserves the daily inbound ceiling", async () => {
+	await database.db
+		.insert(workers)
+		.values({
+			id: "9f695917-579d-47e0-925d-458bce65bb5b",
+			mode: "production",
+			inbound: true,
+			heartbeatAt: new Date(),
+		});
+	const send = provider();
+	const api = await buildApi(
+		database.db,
+		{
+			...config(),
+			APP_MODE: "production",
+			INBOUND_TEST_WINDOW: undefined,
+			INBOUND_ALLOWED_CALLERS: [],
+			INBOUND_DAILY_MAX_CALLS: 1,
+		},
+		send,
+	);
+	try {
+		const resp = await api.inject(
+			signed(fixture("live_production", "evt_prod")),
+		);
+		expect(resp.statusCode).toBe(204);
+		await new InboundStore(database.db).close("live_production", false, 1);
+		await api.inject(
+			signed(fixture("live_prod_over_cap", "evt_prod_over_cap"), "delivery_2"),
+		);
+		expect(
+			send.mock.calls.map(([url]) => String(url).split("/").at(-1)),
+		).toEqual(["accept", "reject"]);
+		const [declined] = await database.db
+			.select()
+			.from(inboundCalls)
+			.where(eq(inboundCalls.sessionId, "live_prod_over_cap"));
+		expect(declined.reason).toBe("DAILY_LIMIT_REACHED");
+	} finally {
+		await api.close();
+	}
+});
