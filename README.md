@@ -8,6 +8,10 @@ The `v2` branch contains the independent API and worker, the contract baseline a
 - [Legacy MCP wire fixtures](docs/contracts/legacy-mcp/README.md), [v2 contracts](docs/contracts/v2.md), [OpenAPI](docs/contracts/openapi.json) and [requirement traceability](docs/contracts/requirements.md) define the compatibility target.
 - [Contract verification](docs/runbooks/legacy-contract.md) runs against a disposable PostgreSQL instance and a read-only legacy archive.
 
+- [Inbound SIP and owner test setup](docs/runbooks/inbound-smoke.md) documents signed ingress, secretary, callback references and keypad isolation.
+- [Early release and rollback](docs/runbooks/early-cutover.md) records the current endpoint and legacy database boundaries.
+- [Staging verification and release gates](docs/runbooks/staging-readiness.md) maps Phase 5–7 acceptance to evidence.
+
 ## Run the local task worker
 
 Use Docker Compose with a distinct project name and a free loopback port. The local worker records a simulated `UNKNOWN` result for each task. The configuration below uses a reserved fictional number and example credentials for a disposable database.

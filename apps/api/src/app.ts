@@ -136,7 +136,8 @@ export async function buildApi(
 			const control = await db.execute<{ ready: boolean }>(sql`
         select exists (select 1 from pgboss.queue where name = ${queue})
           and exists (select 1 from worker_readiness where mode = ${config.APP_MODE}
-          and heartbeat_at > now() - interval '10 seconds') ready`);
+          and heartbeat_at > now() - interval '10 seconds'
+          and (not ${config.ENABLE_INBOUND} or inbound)) ready`);
 			if (config.APP_MODE !== "disabled" && control.rows[0]?.ready)
 				return { status: "ok" };
 		} catch {
@@ -153,6 +154,18 @@ export async function buildApi(
 		const { rows: backlog } = await db.execute<{ count: string }>(
 			sql`select count(*)::text from outbox where dispatched_at is null`,
 		);
+		const {
+			rows: [telephony],
+		} = await db.execute<{
+			inbound_reserved: number;
+			inbound_unresolved: number;
+			approvals_pending: number;
+			notifications_exhausted: number;
+		}>(sql`
+			select (select count(*)::int from inbound_calls where active_slot is not null) inbound_reserved,
+			       (select count(*)::int from inbound_calls where active_slot is not null and stop_at < now()) inbound_unresolved,
+			       (select count(*)::int from pending_actions where state = 'PENDING') approvals_pending,
+			       (select count(*)::int from notification_deliveries where attempts >= 5 and delivered_at is null and next_at <= now()) notifications_exhausted`);
 		const byStatus = new Map(counts.map(({ state, count }) => [state, count]));
 		return reply
 			.type("text/plain; version=0.0.4; charset=utf-8")
@@ -165,6 +178,14 @@ export async function buildApi(
 					),
 					"# TYPE ppa_task_dispatch_backlog gauge",
 					`ppa_task_dispatch_backlog ${backlog[0]?.count ?? 0}`,
+					"# TYPE ppa_inbound_slots_reserved gauge",
+					`ppa_inbound_slots_reserved ${telephony.inbound_reserved}`,
+					"# TYPE ppa_inbound_sessions_unresolved gauge",
+					`ppa_inbound_sessions_unresolved ${telephony.inbound_unresolved}`,
+					"# TYPE ppa_call_approvals_pending gauge",
+					`ppa_call_approvals_pending ${telephony.approvals_pending}`,
+					"# TYPE ppa_notifications_exhausted gauge",
+					`ppa_notifications_exhausted ${telephony.notifications_exhausted}`,
 					"",
 				].join("\n"),
 			);

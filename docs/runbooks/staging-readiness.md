@@ -1,0 +1,24 @@
+# Phases 5–7 verification and staging gates
+
+Development started from `origin/main` at `7552d4acd689c63714a524f92bcd5dab08d56a25`. The owner-approved early release is the production baseline. Its MCP address, OAuth client, telephony switches and separate legacy database are covered by the [early release runbook](early-cutover.md). This branch is a staging candidate.
+
+## Offline acceptance
+
+| Criterion | Evidence |
+| --- | --- |
+| R18, R51, R57. Signed ingress, DID routing and a single admission decision | `tests/integration/inbound.test.ts` uses raw signed requests through two Fastify instances against PostgreSQL. It verifies timestamp, payload integrity, event, delivery and SIP session deduplication, Twilio `Diversion`, unknown and ambiguous DID, and rejection without a task or active slot. |
+| R20–R21. Secretary and callback | The same integration suite drives a loopback Live sideband, reads the stored message and evidence through REST, checks private delegation denial, and distinguishes an exact eligible callback reference from an ambiguous one. |
+| R19, R35–R36. Session PIN and owner reasoning | Loopback tests exercise correlation of mute, playback and unmute acknowledgments, early digits, wrong PIN with matching Caller ID, transcript leakage during protected capture, verification-only mode, and a durable reasoning task that finishes after hangup. The fixture PIN is absent from stored records, logs, outbound commands and reasoning input. |
+| R13, R44–R45, R47. Supervised approval and cancellation | `tests/integration/outbound.test.ts` checks exact parameters, approval by the creating client, concurrent decisions, a distinct approval for the second dial, denial, expiry, cancellation and changed policy. Earlier outbound tests cover submit uncertainty, worker restart and cancellation of a late session. |
+| R46, R58, R63. Delivery, recovery and retention | Inbound integration verifies signed status-only notification retries, leased cleanup contention, a retained slot pending carrier evidence, and terminal-task content deletion with a SIP replay tombstone. |
+| R05, R41, R49, R51. MCP and REST contracts | `tests/contract/baseline.test.mjs` verifies the six legacy tool definitions and schemas. `tests/integration/walking.test.ts` exercises authenticated MCP and REST. The additive OpenAPI contract covers inbound and action endpoints. |
+| R50, R53–R55, R61, R67. Container deployment, readiness and restore | The image was built from the pinned Node base. An isolated Compose project ran PostgreSQL migrations through `0009`, both app processes ran at UID 1000, and readiness and aggregate metrics returned HTTP 200. A custom PostgreSQL dump restored into a separate Compose project. A loopback MCP client read both finished and queued tasks through the legacy list/get tools with the restored worker stopped and zero outbound operations. |
+
+On 2026-12-19, Node `22.24.0` and pnpm `10.34.10` passed `pnpm typecheck`, `pnpm lint`, and `pnpm test` with 3 contract tests and 40 integration tests. The GitHub Actions workflow uses the same Node pin and runs offline tests and a disposable Compose deployment with both telephony directions disabled. Hosted execution awaits branch publication. [Workflow](../../.github/workflows/verify.yml)
+
+## Live staging and release gates
+
+- Use a separate staging endpoint and database and a dedicated OpenAI webhook project configuration and Twilio trunk. Verify disabled ingress and a local smoke first, then use the [inbound procedure](inbound-smoke.md) under a separately approved exact caller, DID, trunk, attempt count, duration and spend cap.
+- Obtain carrier and handset evidence for signed application ingress, secretary, callback reference recognition, and full owner keypad isolation with a throwaway PIN. Only after that gate enable owner reasoning for a separately approved voice-to-Codex test. The loopback tests establish application behavior. The provider audio path and real billing still require observation.
+- R27 conditional SIP REFER remains gated. The documented control endpoint acknowledges the request, while the actual destination pickup requires carrier evidence. Obtain approval for an allowlisted target and verify the resulting carrier leg before enabling transfers. Complete controlled DTMF/IVR, voicemail, hold, and RU/EN/HY acceptance in the same staged process with their own limits.
+- Broader capabilities, clarification editing, full retry policy and provider-specific acceptance remain open in the [requirements register](../contracts/requirements.md). Keep production telephony disabled until the owner approves any activation and accepts the corresponding evidence. Follow the [early release rollback](early-cutover.md#rollout-and-rollback) for the existing MCP endpoint. Keep the legacy and v2 databases separate throughout.

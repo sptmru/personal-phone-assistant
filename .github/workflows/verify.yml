@@ -1,0 +1,46 @@
+name: Offline verification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: corepack pnpm install --frozen-lockfile
+      - run: corepack pnpm typecheck
+      - run: corepack pnpm lint
+      - run: corepack pnpm test
+      - name: Validate and start a disposable Compose deployment
+        env:
+          POSTGRES_PASSWORD: offline-verification-only
+          APP_MODE: local-test
+          ENABLE_OUTBOUND: 'false'
+          ENABLE_INBOUND: 'false'
+          PPA_HTTP_PORT: '19881'
+        run: |
+          docker compose -p ppa-ci config --quiet
+          docker compose -p ppa-ci up --build --wait --wait-timeout 120
+          curl --fail --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:19881/readyz
+          test "$(docker compose -p ppa-ci exec -T api id -u)" = 1000
+          test "$(docker compose -p ppa-ci exec -T worker id -u)" = 1000
+          test "$(docker compose -p ppa-ci ps -a --format '{{.ExitCode}}' migrate)" = 0
+      - name: Remove disposable deployment
+        if: always()
+        env:
+          POSTGRES_PASSWORD: offline-verification-only
+        run: docker compose -p ppa-ci down --volumes

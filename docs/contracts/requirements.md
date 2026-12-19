@@ -7,6 +7,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 - [Canonical application and REST boundary](v2.md)
 - [OpenAPI](openapi.json) and [normalized Live observations](live-observations.schema.json)
 - [Phase 2 queue, contract and authorization tests](../../tests/integration/walking.test.ts)
+- [Phase 5–7 staging verification and outstanding gates](../runbooks/staging-readiness.md)
 - [Phase 5 inbound ingress and tests](../runbooks/inbound-smoke.md)
 - [Phase 4 reasoning controls and evidence](../runbooks/reasoning-smoke.md)
 - [Database restore and legacy MCP rehearsal](../runbooks/restore-and-rollback.md)
