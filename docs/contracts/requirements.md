@@ -28,7 +28,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R10](../../docs/PRD.md) | 2 and 6 | state transitions, cancellation and terminal invariants |
 | [R11](../../docs/PRD.md) | 3 | task objective outcome independent of answered call |
 | [R12](../../docs/PRD.md) | 2 | persisted async task and worker restart |
-| [R13](../../docs/PRD.md) | 4 and 6 | autonomy modes and approvals for new attempts |
+| [R13](../../docs/PRD.md) | 4 and 6 | supervised grants consumed per attempt, including the second call; autonomous and single-call covered in [outbound integration](../../tests/integration/outbound.test.ts) |
 | [R14](../../docs/PRD.md) | 6 | time, attempt and concurrency limits |
 | [R15](../../docs/PRD.md) | 3 | validate partial and unknown outcomes |
 | [R16](../../docs/PRD.md) | 3 and 6 | audit and redacted timestamped transcripts |
@@ -60,7 +60,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R42](../../docs/PRD.md) | 1 and 4 | canonical objective-only create and plan schema |
 | [R43](../../docs/PRD.md) | 1 and 6 | configuration narrowing and durable policy |
 | [R44](../../docs/PRD.md) | 4 and 6 | permission checks with least privilege |
-| [R45](../../docs/PRD.md) | 4 and 6 | exact pending action approval and consumption |
+| [R45](../../docs/PRD.md) | 4 and 6 | exact dial approval, wrong client, concurrent approval, decline, expiry, cancellation and changed policy verified in [outbound integration](../../tests/integration/outbound.test.ts) |
 | [R46](../../docs/PRD.md) | 6 | signed notifications and canonical polling |
 | [R47](../../docs/PRD.md) | 3 and 6 | active cancel, hangup and reconciliation |
 | [R48](../../docs/PRD.md) | 3 and 4 | validated result and provenance |

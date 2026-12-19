@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import type { Logger } from "pino";
 import { result, terminal } from "../../task-management/src/task.js";
 import { connect, type Database } from "./db.js";
+import { PendingActions } from "./pending-actions.js";
 import { outbox, tasks, workers } from "./schema.js";
 import { recordState } from "./task-store.js";
 
@@ -161,10 +162,12 @@ export async function startQueueWorker(
 	);
 	await queue.start();
 	const workerId = randomUUID();
+	const pending = new PendingActions(db);
 	let busy: Promise<void> | undefined;
 	async function pump() {
 		if (busy) return busy;
 		busy = (async () => {
+			await pending.expire(new Date());
 			await dispatchOutbox(db, queue);
 			await live?.recover();
 			await inbound?.recover();

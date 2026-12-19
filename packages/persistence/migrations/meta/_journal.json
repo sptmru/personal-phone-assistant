@@ -50,6 +50,13 @@
       "when": 1797646672538,
       "tag": "0006_session_owner_keypad",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797647065295,
+      "tag": "0007_supervised_call_approval",
+      "breakpoints": true
     }
   ]
 }

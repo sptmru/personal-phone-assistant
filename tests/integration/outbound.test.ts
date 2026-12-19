@@ -28,6 +28,7 @@ import {
 	callAttempts,
 	delegations,
 	operations,
+	pendingActions,
 	reasoningSessions,
 	tasks,
 } from "../../packages/persistence/src/schema.js";
@@ -86,11 +87,11 @@ afterAll(async () => {
 	await container?.stop();
 });
 
-async function start(provider: OutboundTelephony) {
+async function start(provider: OutboundTelephony, allowed = limits) {
 	const service = new LiveOutboundWorker(
 		new OutboundStore(db.db),
 		provider,
-		limits,
+		allowed,
 		logger,
 	);
 	return startQueueWorker(url, db.db, logger, false, service);
@@ -970,3 +971,246 @@ test.each(["two-calls", "budget", "unknown"] as const)(
 		}
 	},
 );
+
+function approvedProvider() {
+	return {
+		create: vi
+			.fn<OutboundTelephony["create"]>()
+			.mockImplementation(async (phone) => ({
+				status: "accepted",
+				sessionId: `live_${phone.slice(1)}`,
+			})),
+		observe: vi
+			.fn<OutboundTelephony["observe"]>()
+			.mockImplementation(async (_id, _signal, event) => {
+				await event({ kind: "answered", id: "answered" });
+				await event({
+					kind: "closed",
+					id: "closed",
+					seconds: 2,
+					reason: "remote_hangup",
+				});
+			}),
+		hangup: vi.fn<OutboundTelephony["hangup"]>().mockResolvedValue(true),
+	};
+}
+
+async function supervised(
+	api: Awaited<ReturnType<typeof buildApi>>,
+	numbers = [number],
+) {
+	const response = await api.inject({
+		method: "POST",
+		url: "/v2/tasks",
+		headers,
+		payload: {
+			objective: "Ask the fixture about a visit",
+			contacts: numbers.map((phone) => ({ phone })),
+			autonomy: "supervised",
+		},
+	});
+	expect(response.statusCode).toBe(202);
+	return response.json<{ task_id: string }>().task_id;
+}
+
+async function getAction(
+	api: Awaited<ReturnType<typeof buildApi>>,
+	id: string,
+	phone = number,
+) {
+	await expect
+		.poll(
+			async () => {
+				const request = await api.inject({
+					url: `/v2/tasks/${id}/actions`,
+					headers,
+				});
+				return request
+					.json()
+					.actions?.find(
+						(action: { parameters: { number: string }; status: string }) =>
+							action.parameters.number === phone && action.status === "PENDING",
+					);
+			},
+			{ timeout: 5000 },
+		)
+		.toMatchObject({
+			status: "PENDING",
+			parameters: { number: phone, trunk: "default", max_duration_seconds: 60 },
+		});
+	const response = await api.inject({
+		url: `/v2/tasks/${id}/actions`,
+		headers,
+	});
+	return response
+		.json()
+		.actions.find(
+			(action: { parameters: { number: string } }) =>
+				action.parameters.number === phone,
+		).action_id as string;
+}
+
+test("supervised calls require separate immutable approvals and concurrent approval dials each number once", async () => {
+	const second = "+12025550145";
+	const api = await buildApi(db.db, {
+		...config(),
+		OUTBOUND_ALLOWED_NUMBERS: [number, second],
+		OUTBOUND_LIVE_MAX_CALLS_PER_TASK: 2,
+		MCP_CLIENTS: [
+			...config().MCP_CLIENTS,
+			{
+				id: "another",
+				token: "another-authorized-fixture-client-only",
+				scopes: ["calls:read", "calls:write"],
+			},
+		],
+	});
+	const provider = approvedProvider();
+	const worker = await start(provider, {
+		...limits,
+		numbers: [number, second],
+		maxCalls: 2,
+		budgetCents: 2 * limits.reservationCents,
+	});
+	try {
+		const id = await supervised(api, [number, second]);
+		const action = await getAction(api, id);
+		const url = `/v2/tasks/${id}/actions/${action}/decision`;
+		const approve = {
+			method: "POST" as const,
+			url,
+			headers,
+			payload: { decision: "approve" },
+		};
+		expect(provider.create).not.toHaveBeenCalled();
+		expect(
+			(
+				await api.inject({
+					...approve,
+					headers: {
+						Authorization: "Bearer another-authorized-fixture-client-only",
+					},
+				})
+			).statusCode,
+		).toBe(404);
+		expect(
+			(
+				await api.inject({
+					...approve,
+					payload: { decision: "approve", number: second },
+				})
+			).statusCode,
+		).toBe(400);
+		const replies = await Promise.all([
+			api.inject(approve),
+			api.inject(approve),
+		]);
+		expect(replies.map((reply) => reply.statusCode)).toEqual([200, 200]);
+		const nextAction = await getAction(api, id, second);
+		expect(provider.create.mock.calls.map(([phone]) => phone)).toEqual([
+			number,
+		]);
+		await api.inject({
+			...approve,
+			url: `/v2/tasks/${id}/actions/${nextAction}/decision`,
+		});
+		await state(id).toBe("COMPLETED");
+		expect(provider.create.mock.calls.map(([phone]) => phone)).toEqual([
+			number,
+			second,
+		]);
+		expect(
+			(await db.db.select().from(pendingActions)).map(({ state }) => state),
+		).toEqual(["CONSUMED", "CONSUMED"]);
+	} finally {
+		await api.close();
+		await worker.stop();
+	}
+});
+
+test("declined, expired and cancelled supervised actions cannot start a call", async () => {
+	const api = await buildApi(db.db, config());
+	const provider = approvedProvider();
+	const worker = await start(provider);
+	try {
+		for (const mode of ["rejected", "expired", "cancelled"] as const) {
+			const id = await supervised(api);
+			const action = await getAction(api, id);
+			const url = `/v2/tasks/${id}/actions/${action}/decision`;
+			if (mode === "expired") {
+				await db.db
+					.update(pendingActions)
+					.set({ expiresAt: new Date(0) })
+					.where(eq(pendingActions.id, action));
+				await state(id).toBe("FAILED");
+			} else if (mode === "cancelled") {
+				expect(
+					(
+						await api.inject({
+							method: "POST",
+							url: `/v2/tasks/${id}/cancel`,
+							headers,
+						})
+					).statusCode,
+				).toBe(200);
+			} else {
+				const denied = await api.inject({
+					method: "POST",
+					url,
+					headers,
+					payload: { decision: "reject" },
+				});
+				expect(denied.json().status).toBe("REJECTED");
+			}
+			const [row] = await db.db
+				.select()
+				.from(pendingActions)
+				.where(eq(pendingActions.id, action));
+			expect(row.state).toBe(mode.toUpperCase());
+			expect(
+				(
+					await api.inject({
+						method: "POST",
+						url,
+						headers,
+						payload: { decision: "approve" },
+					})
+				).statusCode,
+			).toBe(409);
+		}
+		expect(provider.create).not.toHaveBeenCalled();
+	} finally {
+		await api.close();
+		await worker.stop();
+	}
+});
+
+test("approved call parameters are rechecked with the policy of the restarted worker", async () => {
+	const api = await buildApi(db.db, config());
+	const provider = approvedProvider();
+	const worker = await start(provider);
+	let stopped = false;
+	let next: Awaited<ReturnType<typeof start>> | undefined;
+	try {
+		const id = await supervised(api);
+		const action = await getAction(api, id);
+		await worker.stop();
+		stopped = true;
+		next = await start(provider, { ...limits, durationSeconds: 30 });
+		const approved = await api.inject({
+			method: "POST",
+			url: `/v2/tasks/${id}/actions/${action}/decision`,
+			headers,
+			payload: { decision: "approve" },
+		});
+		expect(approved.statusCode).toBe(200);
+		await state(id).toBe("FAILED");
+		expect(provider.create).not.toHaveBeenCalled();
+		const [task] = await db.db.select().from(tasks).where(eq(tasks.id, id));
+		expect(task.result?.limitations).toContain("DIAL_PARAMETERS_CHANGED");
+	} finally {
+		await api.close();
+		if (!stopped) await worker.stop();
+		await next?.stop();
+	}
+});

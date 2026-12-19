@@ -79,7 +79,6 @@ export class Tasks {
 							!this.admission.reasoningBackends?.includes(
 								request.reasoning_backend,
 							)) ||
-						request.autonomy === "supervised" ||
 						(request.profile && request.profile !== "default") ||
 						(request.trunk && request.trunk !== "default"))
 				) {

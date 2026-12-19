@@ -228,6 +228,33 @@
         }
       }
     },
+    "/v2/tasks/{taskId}/actions": {
+      "parameters": [{ "name": "taskId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "get": {
+        "operationId": "listPendingActions",
+        "description": "Read exact call parameters and approval history for a task owned by this authenticated client.",
+        "responses": {
+          "200": { "description": "Action history", "content": { "application/json": { "schema": { "type": "object", "required": ["actions"], "properties": { "actions": { "type": "array", "items": { "$ref": "#/components/schemas/PendingDialAction" } } } } } } },
+          "404": { "description": "Task unavailable to this client" }
+        }
+      }
+    },
+    "/v2/tasks/{taskId}/actions/{actionId}/decision": {
+      "parameters": [
+        { "name": "taskId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+        { "name": "actionId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+      ],
+      "post": {
+        "operationId": "decidePendingAction",
+        "description": "Decide one immutable action as the client that created the task.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["decision"], "properties": { "decision": { "enum": ["approve", "reject"] } } } } } },
+        "responses": {
+          "200": { "description": "Recorded action state", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PendingDialAction" } } } },
+          "404": { "description": "Task or action unavailable to this client" },
+          "409": { "description": "Action no longer admits this decision" }
+        }
+      }
+    },
     "/v2/tasks/{taskId}/cancel": {
       "post": {
         "operationId": "cancelTask",
@@ -800,6 +827,27 @@
           "task_id",
           "status"
         ]
+      },
+      "PendingDialAction": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action_id", "task_id", "status", "capability", "action", "expires_at", "parameters"],
+        "properties": {
+          "action_id": { "type": "string", "format": "uuid" },
+          "task_id": { "type": "string", "format": "uuid" },
+          "status": { "enum": ["PENDING", "APPROVED", "REJECTED", "EXPIRED", "CANCELLED", "CONSUMED"] },
+          "capability": { "const": "calls:write" },
+          "action": { "const": "dial" },
+          "expires_at": { "type": "string", "format": "date-time" },
+          "parameters": {
+            "type": "object", "additionalProperties": false, "required": ["number", "trunk", "max_duration_seconds"],
+            "properties": {
+              "number": { "type": "string", "pattern": "^[+][1-9][0-9]{6,14}$" },
+              "trunk": { "type": "string" },
+              "max_duration_seconds": { "type": "number", "exclusiveMinimum": 0 }
+            }
+          }
+        }
       },
       "Task": {
         "type": "object",

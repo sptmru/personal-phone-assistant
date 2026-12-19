@@ -284,3 +284,25 @@ export function cursorFor(task: Task, actorId: string) {
 		JSON.stringify([actorId, task.createdAt.toISOString(), task.id]),
 	).toString("base64url");
 }
+
+export function actionResponse(action: {
+	id: string;
+	taskId: string;
+	state: string;
+	expiresAt: Date;
+	parameters: { number: string; trunk: string; maxDurationSeconds: number };
+}) {
+	return {
+		action_id: action.id,
+		task_id: action.taskId,
+		status: action.state,
+		capability: "calls:write",
+		action: "dial",
+		expires_at: action.expiresAt.toISOString(),
+		parameters: {
+			number: action.parameters.number,
+			trunk: action.parameters.trunk,
+			max_duration_seconds: action.parameters.maxDurationSeconds,
+		},
+	};
+}

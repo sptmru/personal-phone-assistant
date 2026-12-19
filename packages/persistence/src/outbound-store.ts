@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import { z } from "zod";
+import { approvalJobKey } from "../../task-management/src/pending-action.js";
 import {
 	outboundJobKey,
 	outboundPlan,
@@ -28,6 +29,7 @@ import {
 	inboundCalls,
 	operations,
 	outbox,
+	pendingActions,
 	reasoningSessions,
 	tasks,
 } from "./schema.js";
@@ -181,7 +183,23 @@ export class OutboundStore {
 			if (task.notBefore > now)
 				throw new Error("Live job arrived before its execution window");
 			const index = await this.callCount(tx, task.id);
-			if (job.operationKey !== outboundJobKey(task.id, index)) return;
+			const operationKey = outboundJobKey(task.id, index);
+			const supervised = task.request.autonomy === "supervised";
+			const approval = supervised
+				? (
+						await tx
+							.select()
+							.from(pendingActions)
+							.where(eq(pendingActions.operationKey, operationKey))
+							.for("update")
+					)[0]
+				: undefined;
+			const resumed =
+				approval &&
+				job.operationKey === approvalJobKey(task.id, approval.id) &&
+				approval.state === "APPROVED";
+			if (job.operationKey !== operationKey && !resumed) return;
+			if (approval && !resumed) return;
 			if (index > 0) {
 				const [planned] = await tx
 					.select({ id: outbox.id })
@@ -192,7 +210,7 @@ export class OutboundStore {
 							eq(outbox.operationKey, job.operationKey),
 						),
 					);
-				if (!planned || task.state !== "RUNNING") return;
+				if (!planned || (task.state !== "RUNNING" && !resumed)) return;
 			} else if (task.state !== "QUEUED") return;
 			const plan = outboundPlan(task.request);
 			const number = plan[index];
@@ -218,26 +236,80 @@ export class OutboundStore {
 										limits.budgetCents
 									? "OUTBOUND_BUDGET_EXHAUSTED"
 									: undefined;
-			if (reason) {
-				await this.stopPlan(tx, task, reason);
+			if (reason || !number) {
+				if (approval)
+					await tx
+						.update(pendingActions)
+						.set({ state: "CANCELLED" })
+						.where(eq(pendingActions.id, approval.id));
+				await this.stopPlan(tx, task, reason ?? "DESTINATION_FORBIDDEN");
 				return;
 			}
 			const options = duration.parse(task.request.fields);
+			const maxDurationSeconds = Math.min(
+				limits.durationSeconds,
+				options.constraints?.max_call_duration_seconds ?? Infinity,
+				options.executionConstraints?.maxDurationSeconds ?? Infinity,
+			);
+			const parameters = {
+				number,
+				trunk: task.request.trunk ?? "default",
+				maxDurationSeconds,
+			};
 			const stopAt = new Date(
 				Math.min(
 					task.deadline.getTime(),
-					now.getTime() +
-						1000 *
-							Math.min(
-								limits.durationSeconds,
-								options.constraints?.max_call_duration_seconds ?? Infinity,
-								options.executionConstraints?.maxDurationSeconds ?? Infinity,
-							),
+					now.getTime() + 1_000 * maxDurationSeconds,
 				),
 			);
 			if (stopAt.getTime() - now.getTime() <= 8_000) {
+				if (approval)
+					await tx
+						.update(pendingActions)
+						.set({ state: "CANCELLED" })
+						.where(eq(pendingActions.id, approval.id));
 				await this.stopPlan(tx, task, "DURATION_TOO_SHORT");
 				return;
+			}
+			if (supervised && !approval) {
+				await tx
+					.insert(pendingActions)
+					.values({
+						taskId: task.id,
+						operationKey,
+						parameters,
+						state: "PENDING",
+						expiresAt: new Date(
+							Math.min(task.deadline.getTime(), now.getTime() + 300_000),
+						),
+					});
+				await updateTask(tx, task, "WAITING_USER", "DIAL_APPROVAL_REQUESTED");
+				return;
+			}
+			if (approval) {
+				if (
+					approval.expiresAt <= now ||
+					maxDurationSeconds !== approval.parameters.maxDurationSeconds ||
+					number !== approval.parameters.number ||
+					parameters.trunk !== approval.parameters.trunk
+				) {
+					await tx
+						.update(pendingActions)
+						.set({ state: approval.expiresAt <= now ? "EXPIRED" : "CANCELLED" })
+						.where(eq(pendingActions.id, approval.id));
+					await this.stopPlan(
+						tx,
+						task,
+						approval.expiresAt <= now
+							? "DIAL_APPROVAL_EXPIRED"
+							: "DIAL_PARAMETERS_CHANGED",
+					);
+					return;
+				}
+				await tx
+					.update(pendingActions)
+					.set({ state: "CONSUMED" })
+					.where(eq(pendingActions.id, approval.id));
 			}
 			const [attempt] = await tx
 				.insert(callAttempts)

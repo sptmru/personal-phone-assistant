@@ -1,3 +1,7 @@
+import type {
+	ActionState,
+	DialParameters,
+} from "../../task-management/src/pending-action.js";
 import {
 	boolean,
 	check,
@@ -264,3 +268,20 @@ export const inboundCalls = pgTable("inbound_calls", {
 	taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
 	createdAt: time("created_at").notNull().defaultNow(),
 });
+
+export const pendingActions = pgTable(
+	"pending_actions",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		taskId: uuid("task_id")
+			.notNull()
+			.references(() => tasks.id, { onDelete: "cascade" }),
+		operationKey: text("operation_key").notNull().unique(),
+		state: text("state").$type<ActionState>().notNull(),
+		parameters: jsonb("parameters").$type<DialParameters>().notNull(),
+		expiresAt: time("expires_at").notNull(),
+		decidedAt: time("decided_at"),
+		createdAt: time("created_at").notNull().defaultNow(),
+	},
+	(table) => [index("pending_actions_expiry").on(table.state, table.expiresAt)],
+);

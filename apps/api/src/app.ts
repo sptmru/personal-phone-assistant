@@ -9,6 +9,8 @@ import openapi from "../../../docs/contracts/openapi.json" with {
 import { authenticator } from "../../../packages/authorization/src/access.js";
 import { OwnerOAuth } from "../../../packages/authorization/src/owner-oauth.js";
 import type { Database } from "../../../packages/persistence/src/db.js";
+import { PendingActions } from "../../../packages/persistence/src/pending-actions.js";
+import { actionResponse } from "./contracts.js";
 import { PostgresTasks } from "../../../packages/persistence/src/task-store.js";
 import type { Config } from "../../../packages/shared-kernel/src/config.js";
 import { AppError } from "../../../packages/shared-kernel/src/errors.js";
@@ -36,6 +38,7 @@ const page = z.strictObject({
 });
 const idempotency = z.string().trim().min(1).max(120).optional();
 const callIds = taskId.extend({ callId: z.uuid() });
+const actionIds = taskId.extend({ actionId: z.uuid() });
 
 export async function buildApi(
 	db: Database,
@@ -49,6 +52,7 @@ export async function buildApi(
 		bodyLimit: 64_000,
 	});
 	const store = new PostgresTasks(db);
+	const actions = new PendingActions(db);
 	const tasks = new Tasks(store, {
 		enabled: config.APP_MODE !== "disabled" && config.ENABLE_OUTBOUND,
 		mode: config.APP_MODE === "live-test" ? "live-test" : "local-test",
@@ -78,6 +82,7 @@ export async function buildApi(
 		authenticate,
 		config,
 		owner?.issuer.href ?? config.MCP_OAUTH_ISSUER,
+		actions,
 	);
 
 	async function actor(request: FastifyRequest) {
@@ -212,6 +217,25 @@ export async function buildApi(
 		const { call } = await inspectCall(tasks, identity, taskId, callId);
 		return transcriptView(call, limit, cursor);
 	});
+	app.get("/v2/tasks/:taskId/actions", async (request) => {
+		const identity = await actor(request);
+		return {
+			actions: (
+				await actions.list(identity, taskId.parse(request.params).taskId)
+			).map(actionResponse),
+		};
+	});
+	app.post("/v2/tasks/:taskId/actions/:actionId/decision", async (request) => {
+		const identity = await actor(request);
+		const { taskId, actionId } = actionIds.parse(request.params);
+		const { decision } = z
+			.strictObject({ decision: z.enum(["approve", "reject"]) })
+			.parse(request.body);
+		return actionResponse(
+			await actions.decide(identity, taskId, actionId, decision),
+		);
+	});
+
 	app.post("/v2/tasks/:taskId/cancel", async (request) => {
 		const identity = await actor(request);
 		const task = await tasks.cancel(

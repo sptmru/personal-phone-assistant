@@ -1,3 +1,4 @@
+import type { PendingActions } from "../../../packages/persistence/src/pending-actions.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { FastifyInstance } from "fastify";
@@ -15,6 +16,7 @@ import {
 } from "../../../packages/shared-kernel/src/errors.js";
 import type { Tasks } from "../../../packages/task-management/src/service.js";
 import {
+	actionResponse,
 	callView,
 	createTask,
 	legacyAttempts,
@@ -41,7 +43,7 @@ function envelope(value: Record<string, unknown>, isError = false) {
 	};
 }
 
-function serverFor(tasks: Tasks, actor: Actor) {
+function serverFor(tasks: Tasks, actor: Actor, actions: PendingActions) {
 	const server = new McpServer(baseline.serverInfo);
 	const tool = <Schema extends z.ZodObject>(
 		name: string,
@@ -213,6 +215,26 @@ function serverFor(tasks: Tasks, actor: Actor) {
 		},
 		"Cancel a task and prevent further scheduled work.",
 	);
+	tool(
+		"list_pending_actions",
+		canonId,
+		"calls:read",
+		async ({ task_id }) => ({
+			actions: (await actions.list(actor, task_id)).map(actionResponse),
+		}),
+		"List immutable call actions awaiting a decision from the creating client.",
+	);
+	tool(
+		"decide_pending_action",
+		canonId.extend({
+			action_id: z.uuid(),
+			decision: z.enum(["approve", "reject"]),
+		}),
+		"calls:write",
+		async ({ task_id, action_id, decision }) =>
+			actionResponse(await actions.decide(actor, task_id, action_id, decision)),
+		"Approve or reject one exact call action.",
+	);
 	return server;
 }
 
@@ -225,7 +247,8 @@ export function registerMcp(
 	tasks: Tasks,
 	authenticate: Authenticate,
 	config: Config,
-	issuer?: string,
+	issuer: string | undefined,
+	actions: PendingActions,
 ) {
 	const resource = config.MCP_PUBLIC_URL;
 	const metadataPath = "/.well-known/oauth-protected-resource/mcp";
@@ -259,7 +282,7 @@ export function registerMcp(
 					.code(401)
 					.send({ error: "Unauthorized" });
 			}
-			const server = serverFor(tasks, actor);
+			const server = serverFor(tasks, actor, actions);
 			const transport = new StreamableHTTPServerTransport({
 				sessionIdGenerator: undefined,
 				enableJsonResponse: true,

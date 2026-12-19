@@ -29,6 +29,7 @@ import {
 	callAttempts,
 	operations,
 	outbox,
+	pendingActions,
 	taskEvents,
 	tasks,
 } from "./schema.js";
@@ -161,6 +162,15 @@ export class PostgresTasks implements TaskStore {
 				})
 				.where(eq(tasks.id, id))
 				.returning();
+			await tx
+				.update(pendingActions)
+				.set({ state: "CANCELLED", decidedAt: new Date() })
+				.where(
+					and(
+						eq(pendingActions.taskId, id),
+						inArray(pendingActions.state, ["PENDING", "APPROVED"]),
+					),
+				);
 			await recordState(tx, updated, "CANCEL_REQUESTED");
 			return updated;
 		});
@@ -330,14 +340,12 @@ export async function scheduleOwnerReasoning(
 		.returning();
 	if (!task) return;
 	await recordState(tx, task, "AUTHENTICATED_OWNER_REQUEST");
-	await tx
-		.insert(outbox)
-		.values({
-			taskId: task.id,
-			operationKey: `task:${task.id}:owner-reasoning`,
-			type: "OWNER_REASONING",
-			startAfter: now,
-		});
+	await tx.insert(outbox).values({
+		taskId: task.id,
+		operationKey: `task:${task.id}:owner-reasoning`,
+		type: "OWNER_REASONING",
+		startAfter: now,
+	});
 	return task.id;
 }
 
