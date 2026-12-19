@@ -1,13 +1,13 @@
 # Requirements and verification
 
-Phase 0 passed its core live feasibility checks with owner-approved follow-ups. Phase 1 freezes contracts and design decisions. Phase 2 passed the PostgreSQL, MCP and Compose gate. Phase 3 has local integration evidence and awaits the authorized product-runtime PSTN smoke. The tables track the remaining acceptance evidence.
+Phase 0 passed its core live feasibility checks with owner-approved follow-ups. Phase 1 freezes contracts and design decisions. Phase 2 passed the PostgreSQL, MCP and Compose gate. Phase 3 passed the product-runtime outbound gate through Twilio. The tables track the remaining acceptance evidence.
 
 - [Phase 0 live and offline evidence](../../spikes/openai-live-sip/FEASIBILITY.md)
 - [Legacy MCP runtime fixture](legacy-mcp/fixtures.json)
 - [Canonical application and REST boundary](v2.md)
 - [OpenAPI](openapi.json) and [normalized Live observations](live-observations.schema.json)
 - [Phase 2 queue, contract and authorization tests](../../tests/integration/walking.test.ts)
-- [Phase 3 outbound integration tests](../../tests/integration/outbound.test.ts) and [live smoke procedure](../runbooks/outbound-smoke.md)
+- [Phase 3 outbound integration tests](../../tests/integration/outbound.test.ts), [live smoke procedure](../runbooks/outbound-smoke.md) and [live acceptance evidence](../runbooks/outbound-smoke.md#phase-3-live-acceptance)
 
 ## Product scope
 

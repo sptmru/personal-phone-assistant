@@ -32,4 +32,12 @@ Reconciliation releases capacity and preserves the reserved budget, transcript a
 
 ## Verification scope
 
-The repository integration tests exercise the legacy MCP tool path, PostgreSQL, pg-boss and the OpenAI Live HTTP and WebSocket contract against local doubles. Coverage includes duplicate events and jobs, ambiguous create, definitive rejection, budget, cancellation during submission, known-session recovery and missing configuration. Call progress comes from observed provider events. DTMF automation, IVR detection, voicemail and hold classification, and outcome-driven retries are deferred for the next incremental telephony work. The Phase 3 gate requires the agreed product-runtime call through Twilio.
+The repository integration tests exercise the legacy MCP tool path, PostgreSQL, pg-boss and the OpenAI Live HTTP and WebSocket contract against local doubles. Coverage includes duplicate events and jobs, ambiguous create, definitive rejection, budget, cancellation during submission, known-session recovery and missing configuration.
+
+## Phase 3 live acceptance
+
+On 2026-12-19, the owner authorized one call through the designated Twilio test trunk. A legacy MCP client submitted one task to the isolated Compose deployment of runtime commit `940200455c50f8b3ab0e0be1073d4822d3be6b3c`. The client observed the task move from `queued` to `running` to `finished` with one answered and ended attempt. The owner confirmed hearing and understanding the assistant on the handset.
+
+The worker recorded `session.closed` at 01:00:43 UTC with `remote_hangup` and 26 seconds of provider-reported audio usage. MCP returned 13 recipient fragments and 42 assistant fragments with no observation gap. The recipient transcript contained the expected word “ready”. The task result was `inconclusive` by design, with transcript references for manual review of the conversational objective.
+
+This evidence passes the Phase 3 outbound gate. The isolated services were removed and the private test database volume was retained for evidence review. Actual carrier charges, DTMF automation, IVR detection, voicemail and hold classification, and outcome-driven retries remain follow-ups.
