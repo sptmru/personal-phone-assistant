@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { CodexBackend } from "../../packages/reasoning/src/codex.js";
-import { evidenceCommentary } from "../../packages/reasoning/src/reasoning.js";
+import { verifiedAnswer } from "../../packages/reasoning/src/reasoning.js";
 
 const input = {
 	taskId: "task-fixture",
@@ -76,10 +76,188 @@ test("App Server correlates the current turn, resumes after exit, and interrupts
 
 test("only bounded, current recipient evidence can enter commentary", () => {
 	const choose = (evidence_id: string, quote: string) =>
-		evidenceCommentary(input, JSON.stringify({ evidence_id, quote }));
+		verifiedAnswer(input, JSON.stringify({ evidence_id, quote }));
 	expect(choose("old-id", "Thursday is open.")).toBeUndefined();
 	expect(choose("evidence-fixture", "Thursday is closed.")).toBeUndefined();
-	expect(choose("evidence-fixture", "Thursday is open.")).toContain(
+	expect(choose("evidence-fixture", "Thursday is open.")?.content).toContain(
 		"Thursday is open.",
 	);
+});
+
+test("OpenRouter receives one scoped tool reply and preserves its reasoning envelope and usage", async () => {
+	const { OpenRouterBackend } = await import(
+		"../../packages/reasoning/src/openrouter.js"
+	);
+	const fallback = {
+		...input,
+		priorCalls: [
+			{
+				attemptId: "earlier-call",
+				outcome: "answered",
+				evidence: [
+					{
+						id: "earlier",
+						speaker: "recipient" as const,
+						text: "Earlier private call context",
+					},
+				],
+			},
+		],
+	};
+	const calls: Array<{
+		url: string;
+		options?: RequestInit;
+		body: Record<string, unknown>;
+	}> = [];
+	const reasoning_details = [{ type: "reasoning.encrypted", data: "fixture" }];
+	const fetcher: typeof fetch = async (target, options) => {
+		calls.push({
+			url: String(target),
+			options,
+			body: JSON.parse(String(options?.body)),
+		});
+		return Response.json({
+			usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.001 },
+			choices:
+				calls.length === 1
+					? [
+							{
+								finish_reason: "tool_calls",
+								message: {
+									role: "assistant",
+									content: null,
+									reasoning_details,
+									tool_calls: [
+										{
+											id: "tool-for-current-turn",
+											type: "function",
+											function: {
+												name: "get_previous_call_context",
+												arguments: "{}",
+											},
+										},
+									],
+								},
+							},
+						]
+					: [
+							{
+								finish_reason: "stop",
+								message: {
+									role: "assistant",
+									content: JSON.stringify({
+										evidence_id: "evidence-fixture",
+										quote: "Thursday is open.",
+									}),
+								},
+							},
+						],
+		});
+	};
+	const router = new OpenRouterBackend(
+		{
+			apiKey: "fixture",
+			baseUrl: "https://router.example/api/v1/",
+			model: "fixture/selected",
+			maxPromptPrice: 1,
+			maxCompletionPrice: 2,
+		},
+		fetcher,
+	);
+	const result = await router.run(
+		fallback,
+		"Previously selected quote",
+		AbortSignal.timeout(3000),
+	);
+	expect(result).toMatchObject({
+		content: expect.stringContaining("Thursday is open."),
+		checkpoint: "Thursday is open.",
+		usage: { inputTokens: 20, outputTokens: 10, cost: 0.002 },
+	});
+	expect(calls).toHaveLength(2);
+	expect(calls[0]).toMatchObject({
+		url: "https://router.example/api/v1/chat/completions",
+		options: { redirect: "error" },
+		body: {
+			model: "fixture/selected",
+			session_id: input.taskId,
+			max_completion_tokens: 512,
+			provider: {
+				allow_fallbacks: false,
+				require_parameters: true,
+				max_price: { prompt: 1, completion: 2 },
+			},
+		},
+	});
+	expect(JSON.stringify(calls[0].body.messages)).not.toContain(
+		"Earlier private call context",
+	);
+	expect(calls[1].body).toMatchObject({
+		tool_choice: "none",
+		messages: [
+			expect.anything(),
+			expect.anything(),
+			{ role: "assistant", reasoning_details },
+			{
+				role: "tool",
+				tool_call_id: "tool-for-current-turn",
+				content: expect.stringContaining("earlier-call"),
+			},
+		],
+	});
+});
+
+test("OpenRouter rejects unscoped tools or arguments without another request", async () => {
+	const { OpenRouterBackend } = await import(
+		"../../packages/reasoning/src/openrouter.js"
+	);
+	for (const [name, args] of [
+		["send_mail", "{}"],
+		["get_previous_call_context", '{"task_id":"other"}'],
+	]) {
+		let hits = 0;
+		const router = new OpenRouterBackend(
+			{
+				apiKey: "fixture",
+				baseUrl: "https://router.example/api/v1",
+				model: "fixture/selected",
+				maxPromptPrice: 1,
+				maxCompletionPrice: 2,
+			},
+			async () => {
+				hits++;
+				return Response.json({
+					usage: { prompt_tokens: 10, completion_tokens: 5 },
+					choices: [
+						{
+							finish_reason: "tool_calls",
+							message: {
+								role: "assistant",
+								tool_calls: [
+									{
+										id: "scope-fixture",
+										type: "function",
+										function: { name, arguments: args },
+									},
+								],
+							},
+						},
+					],
+				});
+			},
+		);
+		const result = await router.run(
+			{
+				...input,
+				priorCalls: [
+					{ attemptId: "earlier", outcome: "answered", evidence: [] },
+				],
+			},
+			null,
+			AbortSignal.timeout(3000),
+		);
+		expect(result.content).toBeUndefined();
+		expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 5 });
+		expect(hits).toBe(1);
+	}
 });

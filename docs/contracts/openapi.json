@@ -653,6 +653,8 @@
           },
           "contacts": {
             "type": "array",
+            "maxItems": 50,
+            "description": "Ordered destinations. In live-test every supplied number must be on the operator allowlist. The effective plan must fit the configured maximum.",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -678,6 +680,7 @@
           },
           "reasoning_backend": {
             "type": "string",
+            "description": "Defaults to native. Codex and OpenRouter require an explicitly enabled backend in the live-test deployment.",
             "enum": [
               "native",
               "codex",
@@ -704,7 +707,8 @@
             "properties": {
               "max_calls": {
                 "type": "integer",
-                "minimum": 1
+                "minimum": 1,
+                "description": "Takes a prefix of the ordered contacts. It cannot grant an exception to the live-test destination, budget, concurrency or duration limits."
               },
               "max_call_duration_seconds": {
                 "type": "integer",

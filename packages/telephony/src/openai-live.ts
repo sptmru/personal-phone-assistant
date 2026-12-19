@@ -205,16 +205,16 @@ export class OpenAiLive implements OutboundTelephony {
 		let current: string | undefined;
 		let latestOffset = -1;
 		const seen = new Set<string>();
+		const isCurrent = (delegationId: string) =>
+			!delivery.signal.aborted &&
+			!signal.aborted &&
+			current === delegationId &&
+			socket.readyState === WebSocket.OPEN;
 		const sideband: Sideband = {
 			signal: delivery.signal,
+			isCurrent,
 			append(delegationId, content, kind = "commentary") {
-				if (
-					delivery.signal.aborted ||
-					signal.aborted ||
-					current !== delegationId ||
-					socket.readyState !== WebSocket.OPEN
-				)
-					return false;
+				if (!isCurrent(delegationId)) return false;
 				try {
 					socket.send(
 						JSON.stringify({

@@ -22,6 +22,13 @@
 			"when": 1797642719322,
 			"tag": "0002_live_delegation",
 			"breakpoints": true
+		},
+		{
+			"idx": 3,
+			"version": "7",
+			"when": 1797643533569,
+			"tag": "0003_verified_delegation_evidence",
+			"breakpoints": true
 		}
 	]
 }

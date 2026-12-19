@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import { z } from "zod";
+import {
+	outboundJobKey,
+	outboundPlan,
+} from "../../task-management/src/call-plan.js";
 import {
 	result,
 	terminal,
@@ -11,6 +15,7 @@ import {
 import type {
 	Backend,
 	Consultation,
+	Evidence,
 	ReasoningResult,
 } from "../../reasoning/src/reasoning.js";
 import type { Observation } from "../../telephony/src/outbound.js";
@@ -21,6 +26,7 @@ import {
 	delegations,
 	inbox,
 	operations,
+	outbox,
 	reasoningSessions,
 	tasks,
 } from "./schema.js";
@@ -41,7 +47,8 @@ type NewCall = {
 	backend?: Backend;
 };
 export type LiveLimits = {
-	number: string;
+	numbers: readonly string[];
+	maxCalls: number;
 	durationSeconds: number;
 	budgetCents: number;
 	reservationCents: number;
@@ -90,6 +97,48 @@ async function updateTask(
 	await recordState(tx, updated, reason);
 }
 
+function evidenceReferences(attempts: CallAttempt[]) {
+	return attempts.flatMap((attempt) =>
+		(attempt.segments ?? [])
+			.slice(-Math.max(1, Math.floor(20 / attempts.length)))
+			.map(({ id }) => ({ attemptId: attempt.id, segmentId: id })),
+	);
+}
+
+function transcriptEvidence(
+	attempt: CallAttempt,
+	limit: number,
+	offset?: number,
+) {
+	const evidence: Evidence[] = [];
+	for (const segment of (attempt.segments ?? []).slice(-120)) {
+		if (
+			segment.speaker === "unknown" ||
+			(offset !== undefined && (segment.endMs ?? segment.startMs ?? 0) > offset)
+		)
+			continue;
+		const last = evidence.at(-1);
+		if (
+			last?.speaker === segment.speaker &&
+			last.text.length + segment.text.length <= 1200
+		)
+			last.text += segment.text;
+		else
+			evidence.push({
+				id: segment.id,
+				speaker: segment.speaker,
+				text: segment.text,
+			});
+	}
+	return evidence.slice(-limit).map((item) => ({
+		...item,
+		text: item.text.replace(
+			/\S*@\S*|(?:https?:\/\/|www\.)\S+/giu,
+			"[redacted]",
+		),
+	}));
+}
+
 function selectedBackend(task: Task) {
 	const backend = task.request.reasoning_backend;
 	return backend === "codex" || backend === "openrouter" ? backend : undefined;
@@ -101,6 +150,8 @@ function mayDelegate(task: Task, op: Operation, session: string) {
 		!task.cancellationRequested &&
 		op.state === "OPEN" &&
 		op.sessionRef === session &&
+		!!op.leaseUntil &&
+		op.leaseUntil.getTime() > Date.now() &&
 		!!op.stopAt &&
 		op.stopAt.getTime() > Date.now() + 8_000
 	);
@@ -110,8 +161,6 @@ export class OutboundStore {
 	constructor(private readonly db: Database) {}
 
 	prepare(job: TaskJob, owner: string, limits: LiveLimits) {
-		if (job.operationKey !== `task:${job.taskId}:execute`)
-			throw new Error("Invalid task execution operation");
 		return this.db.transaction(async (tx): Promise<NewCall | undefined> => {
 			await tx.execute(
 				sql`select pg_advisory_xact_lock(hashtext('ppa-outbound-admission'))`,
@@ -123,16 +172,30 @@ export class OutboundStore {
 				.for("update");
 			if (
 				task?.mode !== "live-test" ||
-				task.state !== "QUEUED" ||
+				(task.state !== "QUEUED" && task.state !== "RUNNING") ||
 				task.cancellationRequested
 			)
 				return;
 			const now = new Date();
 			if (task.notBefore > now)
 				throw new Error("Live job arrived before its execution window");
-			const number =
-				task.request.legacyTarget ?? task.request.contacts?.[0]?.phone;
-			const allowed = number === limits.number;
+			const index = await this.callCount(tx, task.id);
+			if (job.operationKey !== outboundJobKey(task.id, index)) return;
+			if (index > 0) {
+				const [planned] = await tx
+					.select({ id: outbox.id })
+					.from(outbox)
+					.where(
+						and(
+							eq(outbox.taskId, task.id),
+							eq(outbox.operationKey, job.operationKey),
+						),
+					);
+				if (!planned || task.state !== "RUNNING") return;
+			} else if (task.state !== "QUEUED") return;
+			const plan = outboundPlan(task.request);
+			const number = plan[index];
+			const allowed = number && limits.numbers.includes(number);
 			const [budget] = (
 				await tx.execute<{ allocated: number; active: boolean }>(sql`
 				select coalesce(sum(estimate_cents), 0)::float8 as allocated,
@@ -144,21 +207,18 @@ export class OutboundStore {
 			const reason =
 				remaining <= 8_000
 					? "DEADLINE_EXPIRED"
-					: !allowed
-						? "DESTINATION_FORBIDDEN"
-						: budget.active
-							? "OUTBOUND_CAPACITY_HELD"
-							: budget.allocated + limits.reservationCents > limits.budgetCents
-								? "OUTBOUND_BUDGET_EXHAUSTED"
-								: undefined;
+					: index >= limits.maxCalls
+						? "OUTBOUND_CALL_LIMIT"
+						: !allowed
+							? "DESTINATION_FORBIDDEN"
+							: budget.active
+								? "OUTBOUND_CAPACITY_HELD"
+								: budget.allocated + limits.reservationCents >
+										limits.budgetCents
+									? "OUTBOUND_BUDGET_EXHAUSTED"
+									: undefined;
 			if (reason) {
-				await updateTask(
-					tx,
-					task,
-					"FAILED",
-					reason,
-					result("UNKNOWN", "No call was placed.", [reason]),
-				);
+				await this.stopPlan(tx, task, reason);
 				return;
 			}
 			const options = duration.parse(task.request.fields);
@@ -175,13 +235,7 @@ export class OutboundStore {
 				),
 			);
 			if (stopAt.getTime() - now.getTime() <= 8_000) {
-				await updateTask(
-					tx,
-					task,
-					"FAILED",
-					"DURATION_TOO_SHORT",
-					result("UNKNOWN", "No call was placed.", ["DURATION_TOO_SHORT"]),
-				);
+				await this.stopPlan(tx, task, "DURATION_TOO_SHORT");
 				return;
 			}
 			const [attempt] = await tx
@@ -191,7 +245,10 @@ export class OutboundStore {
 			const [op] = await tx
 				.insert(operations)
 				.values({
-					key: `task:${task.id}:outbound-create`,
+					key:
+						index === 0
+							? `task:${task.id}:outbound-create`
+							: `task:${task.id}:outbound-create:${index}`,
 					taskId: task.id,
 					type: liveType,
 					attemptId: attempt.id,
@@ -206,11 +263,72 @@ export class OutboundStore {
 			await updateTask(tx, task, "RUNNING", "OUTBOUND_OPERATION_CLAIMED");
 			return {
 				claim: claimOf(op, owner),
-				number: limits.number,
+				number,
 				objective: task.request.objective,
 				backend: selectedBackend(task),
 			};
 		});
+	}
+
+	private async callCount(tx: Transaction, taskId: string) {
+		const [row] = await tx
+			.select({ count: sql<number>`count(*)::int` })
+			.from(operations)
+			.where(and(eq(operations.taskId, taskId), eq(operations.type, liveType)));
+		return row.count;
+	}
+
+	private attempts(tx: Transaction, taskId: string) {
+		return tx
+			.select()
+			.from(callAttempts)
+			.where(eq(callAttempts.taskId, taskId))
+			.orderBy(asc(callAttempts.createdAt), asc(callAttempts.id));
+	}
+
+	private async stopPlan(tx: Transaction, task: Task, reason: string) {
+		const attempts = await this.attempts(tx, task.id);
+		const answered = attempts.some((attempt) => attempt.outcome === "answered");
+		const verified = await this.verifiedReferences(tx, task.id);
+		const outcome = result(
+			verified.length ? "PARTIAL" : "UNKNOWN",
+			attempts.length
+				? "The call plan stopped before its remaining calls."
+				: "No call was placed.",
+			[reason, ...(attempts.length ? ["OBJECTIVE_NOT_VERIFIED"] : [])],
+		);
+		outcome.evidence = verified.length
+			? verified
+			: evidenceReferences(attempts);
+		await updateTask(
+			tx,
+			task,
+			answered ? "COMPLETED" : "FAILED",
+			reason,
+			outcome,
+		);
+	}
+
+	private async verifiedReferences(tx: Transaction, taskId: string) {
+		const rows = await tx
+			.select({
+				attemptId: delegations.attemptId,
+				segmentId: delegations.evidenceSegmentId,
+			})
+			.from(delegations)
+			.innerJoin(callAttempts, eq(delegations.attemptId, callAttempts.id))
+			.where(
+				and(
+					eq(delegations.taskId, taskId),
+					eq(delegations.state, "COMPLETED"),
+					eq(callAttempts.state, "ended"),
+					eq(callAttempts.outcome, "answered"),
+					isNotNull(delegations.evidenceSegmentId),
+				),
+			);
+		return rows.flatMap(({ attemptId, segmentId }) =>
+			segmentId ? [{ attemptId, segmentId }] : [],
+		);
 	}
 
 	private locked<T>(
@@ -376,6 +494,16 @@ export class OutboundStore {
 				.from(delegations)
 				.where(eq(delegations.taskId, task.id));
 			if (count.total >= 4) return;
+			const [duplicate] = await tx
+				.select({ id: delegations.id })
+				.from(delegations)
+				.where(
+					and(
+						eq(delegations.sessionId, session),
+						eq(delegations.providerId, event.delegationId),
+					),
+				);
+			if (duplicate) return;
 			const [attempt] = await tx
 				.select()
 				.from(callAttempts)
@@ -399,27 +527,16 @@ export class OutboundStore {
 				.select()
 				.from(reasoningSessions)
 				.where(eq(reasoningSessions.taskId, task.id));
-			const evidence: Consultation["evidence"] = [];
-			for (const segment of (attempt.segments ?? []).slice(-120)) {
-				if (
-					segment.speaker === "unknown" ||
-					(event.offsetMs !== undefined &&
-						(segment.endMs ?? segment.startMs ?? 0) > event.offsetMs)
+			const priorCalls = (await this.attempts(tx, task.id))
+				.filter(
+					(previous) =>
+						previous.id !== attempt.id && previous.state === "ended",
 				)
-					continue;
-				const last = evidence.at(-1);
-				if (
-					last?.speaker === segment.speaker &&
-					last.text.length + segment.text.length <= 1200
-				)
-					last.text += segment.text;
-				else
-					evidence.push({
-						id: segment.id,
-						speaker: segment.speaker,
-						text: segment.text,
-					});
-			}
+				.map((previous) => ({
+					attemptId: previous.id,
+					outcome: previous.outcome,
+					evidence: transcriptEvidence(previous, 4),
+				}));
 			return {
 				id: entry.id,
 				checkpoint: saved?.backend === backend ? saved.checkpoint : null,
@@ -427,13 +544,8 @@ export class OutboundStore {
 					taskId: task.id,
 					delegationId: event.delegationId,
 					objective: task.request.objective,
-					evidence: evidence.slice(-24).map((item) => ({
-						...item,
-						text: item.text.replace(
-							/\S*@\S*|(?:https?:\/\/|www\.)\S+/giu,
-							"[redacted]",
-						),
-					})),
+					evidence: transcriptEvidence(attempt, 16, event.offsetMs),
+					priorCalls,
 				} satisfies Consultation,
 			};
 		});
@@ -509,6 +621,8 @@ export class OutboundStore {
 					state: current ? state : "CANCELLED",
 					delivery: sent ? "SUBMITTED" : "UNDELIVERABLE",
 					usage: value?.usage,
+					evidenceSegmentId:
+						current && state === "COMPLETED" ? value?.evidenceId : null,
 				})
 				.where(eq(delegations.id, id));
 		});
@@ -562,6 +676,32 @@ export class OutboundStore {
 					event?.reason === "connection_lost",
 			})
 			.where(eq(callAttempts.id, claim.attemptId));
+		const nextIndex = await this.callCount(tx, task.id);
+		if (
+			status === "confirmed" &&
+			event?.reason !== "connection_lost" &&
+			event?.reason !== "content" &&
+			!task.cancellationRequested &&
+			!terminal(task.state) &&
+			nextIndex < outboundPlan(task.request).length
+		) {
+			await recordState(
+				tx,
+				task,
+				"NEXT_OUTBOUND_CALL_READY",
+				"CALL_PLAN_ADVANCED",
+			);
+			await tx.insert(outbox).values({
+				taskId: task.id,
+				operationKey: outboundJobKey(task.id, nextIndex),
+				type: "LIVE_OUTBOUND",
+				startAfter: new Date(),
+			});
+			return;
+		}
+		const attempts = await this.attempts(tx, task.id);
+		const anyAnswered = attempts.some((item) => item.outcome === "answered");
+		const verified = await this.verifiedReferences(tx, task.id);
 		const reason = uncertain
 			? "OUTBOUND_RECONCILIATION_REQUIRED"
 			: status === "rejected"
@@ -575,7 +715,7 @@ export class OutboundStore {
 			...new Set([
 				reason,
 				"OBJECTIVE_NOT_VERIFIED",
-				...(attempt.observationGap ||
+				...(attempts.some((item) => item.observationGap) ||
 				uncertain ||
 				event?.reason === "connection_lost"
 					? ["TRANSCRIPT_GAP"]
@@ -583,23 +723,30 @@ export class OutboundStore {
 			]),
 		];
 		const taskResult = result(
-			"UNKNOWN",
+			!task.cancellationRequested &&
+				attempts.length > 1 &&
+				verified.length > 0 &&
+				(uncertain || attempts.some((item) => item.outcome !== "answered"))
+				? "PARTIAL"
+				: "UNKNOWN",
 			task.cancellationRequested
 				? uncertain
 					? "Task cancelled. Call termination remains unconfirmed."
 					: "Task cancelled. No active call remains."
-				: answered
-					? "The call was answered. Review the transcript for the conversation outcome."
-					: status === "rejected"
-						? "The provider rejected the call request."
-						: status === "not-sent"
-							? "The call was stopped before submission."
-							: "The outcome of the call could not be verified.",
+				: attempts.length > 1
+					? "The call plan ended. Review the call attempts and transcripts for the conversation outcome."
+					: answered
+						? "The call was answered. Review the transcript for the conversation outcome."
+						: status === "rejected"
+							? "The provider rejected the call request."
+							: status === "not-sent"
+								? "The call was stopped before submission."
+								: "The outcome of the call could not be verified.",
 			limitations,
 		);
-		taskResult.evidence = (attempt.segments ?? [])
-			.slice(-20)
-			.map(({ id }) => ({ attemptId: attempt.id, segmentId: id }));
+		taskResult.evidence = verified.length
+			? verified
+			: evidenceReferences(attempts);
 		if (task.state === "CANCELLED") {
 			await updateTask(tx, task, "CANCELLED", reason, {
 				...taskResult,
@@ -609,7 +756,7 @@ export class OutboundStore {
 			await updateTask(
 				tx,
 				task,
-				answered && !uncertain ? "COMPLETED" : "FAILED",
+				anyAnswered && !uncertain ? "COMPLETED" : "FAILED",
 				reason,
 				taskResult,
 			);

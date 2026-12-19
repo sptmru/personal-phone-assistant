@@ -35,6 +35,7 @@ import type {
 	ReasoningBackend,
 	ReasoningResult,
 } from "../../packages/reasoning/src/reasoning.js";
+import { OpenRouterBackend } from "../../packages/reasoning/src/openrouter.js";
 import { readConfig } from "../../packages/shared-kernel/src/config.js";
 import { OpenAiLive } from "../../packages/telephony/src/openai-live.js";
 import type { OutboundTelephony } from "../../packages/telephony/src/outbound.js";
@@ -45,7 +46,8 @@ const sessionId = "live_fixture";
 const headers = { Authorization: `Bearer ${token}` };
 const logger = pino({ level: "silent" });
 const limits: LiveLimits = {
-	number,
+	numbers: [number],
+	maxCalls: 1,
 	durationSeconds: 60,
 	budgetCents: 500,
 	reservationCents: 500,
@@ -558,7 +560,7 @@ test("credentials, secure trunk, reservation and duration are required before li
 	).toThrow(/SIP_PROVIDER_URL/);
 });
 
-test.each(["current", "cancel", "closed", "superseded"] as const)(
+test.each(["current", "cancel", "closed", "superseded", "timeout"] as const)(
 	"Codex sideband result respects the %s fence",
 	async (scenario) => {
 		const sideband = new WebSocketServer({ host: "127.0.0.1", port: 0 });
@@ -676,6 +678,17 @@ test.each(["current", "cancel", "closed", "superseded"] as const)(
 				});
 				await expect.poll(() => signal.aborted).toBe(true);
 			}
+			if (scenario === "timeout") {
+				await expect
+					.poll(() => append.mock.calls.length, { timeout: 35_000 })
+					.toBe(2);
+				expect(append.mock.calls.map(([frame]) => frame.type)).toEqual([
+					"session.thinking.append",
+					"session.commentary.append",
+				]);
+				expect(append.mock.calls[1][0].content).toContain("could not verify");
+				expect(signal.aborted).toBe(true);
+			}
 			release.resolve({
 				content: "First consultation",
 				checkpoint: "first-thread",
@@ -696,14 +709,20 @@ test.each(["current", "cancel", "closed", "superseded"] as const)(
 					)
 					.toBe(scenario === "current" ? "first-thread" : "current-thread");
 				close(peer);
-			} else {
+			} else if (scenario === "timeout") close(peer);
+			else {
 				await expect.poll(() => signal.aborted).toBe(true);
 				expect(append).not.toHaveBeenCalled();
 			}
 			await dispatch;
+			if (scenario === "timeout") expect(append).toHaveBeenCalledTimes(2);
 			const records = await db.db.select().from(delegations);
 			expect(records.find((item) => item.providerId === "first")?.state).toBe(
-				scenario === "current" ? "COMPLETED" : "CANCELLED",
+				scenario === "current"
+					? "COMPLETED"
+					: scenario === "timeout"
+						? "TIMED_OUT"
+						: "CANCELLED",
 			);
 		} finally {
 			release.resolve({});
@@ -711,6 +730,231 @@ test.each(["current", "cancel", "closed", "superseded"] as const)(
 			await dispatch;
 			await api.close();
 			await new Promise<void>((resolve) => sideband.close(() => resolve()));
+		}
+	},
+);
+
+test.each(["two-calls", "budget", "unknown"] as const)(
+	"durable ordered call plan preserves context and respects %s",
+	async (scenario) => {
+		const secondNumber = "+12025550146";
+		const activeLimits = {
+			...limits,
+			numbers: [number, secondNumber],
+			maxCalls: 2,
+			reservationCents: 250,
+			budgetCents: scenario === "budget" ? 250 : 500,
+		};
+		const configured = readConfig({
+			DATABASE_URL: url,
+			APP_MODE: "live-test",
+			ENABLE_OUTBOUND: "true",
+			ENABLE_OPENROUTER_REASONING: "true",
+			OUTBOUND_LIVE_MAX_CALLS_PER_TASK: "2",
+			OUTBOUND_ALLOWED_NUMBERS: JSON.stringify(activeLimits.numbers),
+			OUTBOUND_MAX_DURATION_SECONDS: "60",
+			MCP_CLIENTS: JSON.stringify([
+				{ id: "fixture", token, scopes: ["calls:read", "calls:write"] },
+			]),
+			LOG_LEVEL: "silent",
+		});
+		const api = await buildApi(db.db, configured);
+		const store = new OutboundStore(db.db);
+		const create = vi.fn<OutboundTelephony["create"]>(async (phone) =>
+			scenario === "unknown"
+				? { status: "unknown" }
+				: {
+						status: "accepted",
+						sessionId: phone === number ? "first-sip" : "second-sip",
+					},
+		);
+		const outbound = vi.fn();
+		const tel: OutboundTelephony = {
+			create,
+			observe: async (id, signal, handle) => {
+				const first = id === "first-sip";
+				const submitted = Promise.withResolvers<void>();
+				await handle({ id: "answer", kind: "answered" });
+				await handle({
+					id: "speech",
+					kind: "transcript",
+					speaker: "recipient",
+					delta: first ? "Thursday is open." : "Friday is open.",
+					endMs: 200,
+				});
+				await handle(
+					{
+						id: "delegate",
+						kind: "delegation",
+						delegationId: "scope",
+						offsetMs: 250,
+					},
+					{
+						signal,
+						isCurrent: () => !signal.aborted,
+						append: (delegationId, content, kind) => {
+							if (kind === "thinking") return true;
+							outbound(id, delegationId, content);
+							submitted.resolve();
+							return true;
+						},
+					},
+				);
+				await Promise.race([submitted.promise, once(signal, "abort")]);
+				await handle({
+					id: "end",
+					kind: "closed",
+					reason: "remote_hangup",
+					seconds: 3,
+				});
+			},
+			hangup: vi.fn(async () => true),
+		};
+		const requests = vi.fn<typeof fetch>(async (_target, options) => {
+			const wire = JSON.parse(String(options?.body));
+			const input = JSON.parse(wire.messages[1].content);
+			const historyRound = wire.tools?.length && wire.messages.length === 2;
+			return Response.json({
+				usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.001 },
+				choices: historyRound
+					? [
+							{
+								finish_reason: "tool_calls",
+								message: {
+									role: "assistant",
+									tool_calls: [
+										{
+											id: "tool-scope",
+											type: "function",
+											function: {
+												name: "get_previous_call_context",
+												arguments: "{}",
+											},
+										},
+									],
+								},
+							},
+						]
+					: [
+							{
+								finish_reason: "stop",
+								message: {
+									role: "assistant",
+									content: JSON.stringify({
+										evidence_id: input.evidence[0].id,
+										quote: input.evidence[0].text,
+									}),
+								},
+							},
+						],
+			});
+		});
+		const router = new OpenRouterBackend(
+			{
+				apiKey: "fixture",
+				model: "fixture/pinned",
+				baseUrl: "https://router.example/api/v1",
+				maxPromptPrice: 1,
+				maxCompletionPrice: 2,
+			},
+			requests,
+		);
+		const service = new LiveOutboundWorker(store, tel, activeLimits, logger, {
+			openrouter: router,
+		});
+		const worker = await startQueueWorker(url, db.db, logger, false, service);
+		try {
+			const payload = {
+				objective: "Compare two appointment days",
+				contacts: [
+					{ phone: number },
+					{ phone: secondNumber },
+					{ phone: secondNumber },
+				],
+				constraints: { max_calls: 2 },
+				reasoning_backend: "openrouter",
+			};
+			const disallowed = await api.inject({
+				method: "POST",
+				url: "/v2/tasks",
+				headers,
+				payload: { ...payload, constraints: {} },
+			});
+			expect(disallowed.statusCode).toBe(422);
+			const accepted = await api.inject({
+				method: "POST",
+				url: "/v2/tasks",
+				headers,
+				payload,
+			});
+			expect(accepted.statusCode).toBe(202);
+			const taskId = accepted.json().task_id;
+			await state(taskId).toBe(scenario === "unknown" ? "FAILED" : "COMPLETED");
+			expect(create.mock.calls.map(([phone]) => phone)).toEqual(
+				scenario === "two-calls" ? [number, secondNumber] : [number],
+			);
+			if (scenario === "unknown") {
+				expect(requests).not.toHaveBeenCalled();
+				expect(await store.unresolved()).toHaveLength(1);
+			} else if (scenario === "budget") {
+				const task = (
+					await db.db.select().from(tasks).where(eq(tasks.id, taskId))
+				)[0];
+				expect(task.result).toMatchObject({
+					outcome: "PARTIAL",
+					limitations: expect.arrayContaining(["OUTBOUND_BUDGET_EXHAUSTED"]),
+					evidence: [
+						expect.objectContaining({ attemptId: expect.any(String) }),
+					],
+				});
+				expect(requests).toHaveBeenCalledTimes(1);
+			} else {
+				expect(requests).toHaveBeenCalledTimes(3);
+				const bodies = requests.mock.calls.map(([, options]) =>
+					JSON.parse(String(options?.body)),
+				);
+				expect(bodies.map((body) => body.session_id)).toEqual([
+					taskId,
+					taskId,
+					taskId,
+				]);
+				expect(bodies[1].messages[1].content).toContain("previous_selection");
+				expect(bodies[2].messages.at(-1)).toMatchObject({
+					role: "tool",
+					tool_call_id: "tool-scope",
+					content: expect.stringContaining("Thursday is open."),
+				});
+				expect(
+					outbound.mock.calls.map(([id, scope, text]) => [
+						id,
+						scope,
+						text.includes("Thursday"),
+					]),
+				).toEqual([
+					["first-sip", "scope", true],
+					["second-sip", "scope", false],
+				]);
+				expect(
+					await db.db
+						.select()
+						.from(delegations)
+						.where(eq(delegations.taskId, taskId)),
+				).toEqual(
+					expect.arrayContaining([
+						expect.objectContaining({
+							sessionId: "first-sip",
+							usage: { inputTokens: 10, outputTokens: 5, cost: 0.001 },
+						}),
+						expect.objectContaining({
+							sessionId: "second-sip",
+							usage: { inputTokens: 20, outputTokens: 10, cost: 0.002 },
+						}),
+					]),
+				);
+			}
+		} finally {
+			await worker.stop();
+			await api.close();
 		}
 	},
 );

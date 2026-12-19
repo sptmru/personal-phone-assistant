@@ -38,6 +38,7 @@ export class LiveDelegation {
 		event: Extract<Observation, { kind: "delegation" }>,
 		sideband: Sideband,
 	) {
+		if (!sideband.isCurrent(event.delegationId)) return;
 		this.cancel();
 		const { backend, reasoning } = this;
 		if (!backend || !reasoning) {
@@ -51,9 +52,14 @@ export class LiveDelegation {
 			this.signal,
 			sideband.signal,
 		]);
-		void this.run(event, sideband, backend, reasoning, signal).catch(() =>
-			this.log.warn("Live delegation failed"),
-		);
+		void this.run(
+			event,
+			sideband,
+			backend,
+			reasoning,
+			signal,
+			Date.now(),
+		).catch(() => this.log.warn("Live delegation failed"));
 	}
 
 	private async run(
@@ -62,6 +68,7 @@ export class LiveDelegation {
 		backend: Backend,
 		reasoning: ReasoningBackend,
 		signal: AbortSignal,
+		startedAt: number,
 	) {
 		const append = (content: string, kind?: "thinking") =>
 			!signal.aborted && sideband.append(event.delegationId, content, kind);
@@ -76,30 +83,34 @@ export class LiveDelegation {
 			append(unavailable);
 			return;
 		}
-		const budget = Math.min(
-			30_000,
-			this.claim.stopAt.getTime() - Date.now() - 8_000,
+		const expiresAt = Math.min(
+			startedAt + 30_000,
+			this.claim.stopAt.getTime() - 8_000,
 		);
+		const budget = expiresAt - Date.now();
 		const timeout = AbortSignal.timeout(Math.max(0, budget));
 		const work = AbortSignal.any([signal, timeout]);
 		let value: ReasoningResult | undefined;
-		const expiresAt = Date.now() + budget;
 		let state: "COMPLETED" | "FAILED" | "TIMED_OUT" | "CANCELLED" = "FAILED";
 		let dispose: () => void = () => undefined;
-		const progress = setTimeout(() => {
-			void this.store
-				.delegationProgress(this.claim, this.session, entry.id, () => {
-					if (!work.aborted)
-						append("The consultation is still in progress.", "thinking");
-				})
-				.catch(() =>
-					this.log.warn("Live delegation progress could not be recorded"),
-				);
-		}, 5_000);
+		const progress = setTimeout(
+			() => {
+				void this.store
+					.delegationProgress(this.claim, this.session, entry.id, () => {
+						if (!work.aborted)
+							append("The consultation is still in progress.", "thinking");
+					})
+					.catch(() =>
+						this.log.warn("Live delegation progress could not be recorded"),
+					);
+			},
+			Math.max(0, startedAt + 5_000 - Date.now()),
+		);
 		try {
 			work.throwIfAborted();
 			if (
 				budget <= 0 ||
+				!sideband.isCurrent(event.delegationId) ||
 				!entry.input.evidence.some((item) => item.speaker === "recipient")
 			)
 				throw new Error("No usable consultation context");

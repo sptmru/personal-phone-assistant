@@ -12,7 +12,7 @@ import { z } from "zod";
 import { CodexRpc, CodexRpcError } from "./codex-rpc.js";
 import {
 	consultationPrompt,
-	evidenceCommentary,
+	verifiedAnswer,
 	outputSchema,
 	reasoningInstructions,
 	type Consultation,
@@ -288,9 +288,11 @@ export class CodexBackend implements ReasoningBackend {
 				current.taskId = input.taskId;
 			}
 			const raw = await this.turn(rpc, current.threadId, input, signal);
+			const verified = verifiedAnswer(input, raw);
 			return {
 				checkpoint: current.threadId,
-				content: evidenceCommentary(input, raw),
+				content: verified?.content,
+				evidenceId: verified?.evidenceId,
 			};
 		} catch (error) {
 			await this.close();
@@ -324,7 +326,7 @@ export class CodexBackend implements ReasoningBackend {
 			updates.set(key, { ...updates.get(key), ...value });
 			if (key === turnId && updates.get(key)?.status) resolveTurn();
 		};
-		const item = (payload: unknown) => {
+		const onItem = (payload: unknown, completed: boolean) => {
 			const notice = itemNotice.safeParse(payload);
 			if (!notice.success || notice.data.threadId !== threadId) return;
 			const { item, turnId: source } = notice.data;
@@ -332,8 +334,9 @@ export class CodexBackend implements ReasoningBackend {
 				rejectTurn(new Error("Unexpected Codex tool activity"));
 				void rpc.close();
 			} else if (
+				completed &&
 				item.type === "agentMessage" &&
-				item.phase === "final_answer" &&
+				(item.phase === "final_answer" || item.phase == null) &&
 				item.text
 			)
 				update(source, { answer: item.text });
@@ -345,8 +348,10 @@ export class CodexBackend implements ReasoningBackend {
 		};
 		const abort = () => rejectTurn(stop.reason);
 		stop.addEventListener("abort", abort, { once: true });
-		rpc.events.on("item/started", item);
-		rpc.events.on("item/completed", item);
+		const startedItem = (payload: unknown) => onItem(payload, false);
+		const completedItem = (payload: unknown) => onItem(payload, true);
+		rpc.events.on("item/started", startedItem);
+		rpc.events.on("item/completed", completedItem);
 		rpc.events.on("turn/completed", complete);
 		try {
 			const turn = z.object({ turn: z.object({ id }) }).parse(
@@ -386,8 +391,8 @@ export class CodexBackend implements ReasoningBackend {
 			throw error;
 		} finally {
 			stop.removeEventListener("abort", abort);
-			rpc.events.off("item/started", item);
-			rpc.events.off("item/completed", item);
+			rpc.events.off("item/started", startedItem);
+			rpc.events.off("item/completed", completedItem);
 			rpc.events.off("turn/completed", complete);
 		}
 	}

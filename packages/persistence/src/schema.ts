@@ -221,6 +221,7 @@ export const delegations = pgTable(
 		offsetMs: integer("offset_ms"),
 		state: text("state").notNull(),
 		delivery: text("delivery").notNull().default("NONE"),
+		evidenceSegmentId: uuid("evidence_segment_id"),
 		usage: jsonb("usage").$type<{
 			inputTokens: number;
 			outputTokens: number;

@@ -4,6 +4,7 @@ import {
 	type Actor,
 	requireScope,
 } from "../../shared-kernel/src/errors.js";
+import { outboundPlan } from "./call-plan.js";
 import type {
 	ExecutionMode,
 	TaskCursor,
@@ -19,6 +20,7 @@ export class Tasks {
 			allowedNumbers: readonly string[];
 			mode?: ExecutionMode;
 			reasoningBackends?: readonly string[];
+			maxCalls?: number;
 		},
 		private readonly clock: () => Date = () => new Date(),
 	) {}
@@ -67,9 +69,11 @@ export class Tasks {
 				const phones = request.legacyTarget
 					? [request.legacyTarget]
 					: (request.contacts ?? []).map((contact) => contact.phone);
+				const callCount = outboundPlan(request).length;
 				if (
 					this.admission.mode === "live-test" &&
-					(phones.length !== 1 ||
+					(callCount < 1 ||
+						callCount > (this.admission.maxCalls ?? 1) ||
 						(request.reasoning_backend &&
 							request.reasoning_backend !== "native" &&
 							!this.admission.reasoningBackends?.includes(
@@ -82,7 +86,7 @@ export class Tasks {
 					throw new AppError(
 						"UNSUPPORTED_LIVE_TEST_REQUEST",
 						422,
-						"Live test requires one destination and an enabled backend with the default profile and trunk.",
+						"The call plan exceeds the live test limits or uses an unavailable backend, profile, or trunk.",
 					);
 				}
 				if (

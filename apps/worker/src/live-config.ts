@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { CodexBackend } from "../../../packages/reasoning/src/codex.js";
+import { OpenRouterBackend } from "../../../packages/reasoning/src/openrouter.js";
 import type { LiveLimits } from "../../../packages/persistence/src/outbound-store.js";
 import {
 	type Config,
+	httpsUrl,
 	phone,
 } from "../../../packages/shared-kernel/src/config.js";
 import { OpenAiLive } from "../../../packages/telephony/src/openai-live.js";
@@ -29,6 +31,19 @@ const codexSettings = z.object({
 	PPA_CODEX_MODEL: z.string().min(1).optional(),
 });
 
+const openRouterSettings = z.object({
+	OPENROUTER_API_KEY: z.string().min(1),
+	OPENROUTER_BASE_URL: httpsUrl.default("https://openrouter.ai/api/v1"),
+	OPENROUTER_MODEL: z
+		.string()
+		.regex(/^[\w.-]+\/[\w.-]+(?:[:][\w.-]+)?$/)
+		.refine(
+			(value) => value !== "openrouter/auto" && value !== "openrouter/free",
+		),
+	OPENROUTER_MAX_PROMPT_PRICE: z.coerce.number().min(0).max(1000),
+	OPENROUTER_MAX_COMPLETION_PRICE: z.coerce.number().min(0).max(1000),
+});
+
 export function liveConfig(
 	config: Config,
 	runtime: NodeJS.ProcessEnv = process.env,
@@ -53,7 +68,8 @@ export function liveConfig(
 		);
 	}
 	const limits: LiveLimits = {
-		number: config.OUTBOUND_ALLOWED_NUMBERS[0],
+		numbers: config.OUTBOUND_ALLOWED_NUMBERS,
+		maxCalls: config.OUTBOUND_LIVE_MAX_CALLS_PER_TASK,
 		durationSeconds: config.OUTBOUND_MAX_DURATION_SECONDS,
 		budgetCents: env.OUTBOUND_LIVE_BUDGET_CENTS,
 		reservationCents: env.OUTBOUND_LIVE_RESERVATION_CENTS,
@@ -66,7 +82,7 @@ export function liveConfig(
 		username: env.SIP_USERNAME,
 		password: env.SIP_PASSWORD,
 	});
-	const backends: { codex?: CodexBackend } = {};
+	const backends: { codex?: CodexBackend; openrouter?: OpenRouterBackend } = {};
 	if (config.ENABLE_CODEX_REASONING) {
 		const isolated = codexSettings.safeParse(
 			Object.fromEntries(
@@ -80,6 +96,22 @@ export function liveConfig(
 			home: isolated.data.PPA_CODEX_HOME,
 			auth: isolated.data.PPA_CODEX_AUTH,
 			model: isolated.data.PPA_CODEX_MODEL,
+		});
+	}
+	if (config.ENABLE_OPENROUTER_REASONING) {
+		const router = openRouterSettings.safeParse(
+			Object.fromEntries(
+				Object.entries(runtime).filter(([, value]) => value !== ""),
+			),
+		);
+		if (!router.success)
+			throw new Error("Invalid dedicated OpenRouter configuration");
+		backends.openrouter = new OpenRouterBackend({
+			apiKey: router.data.OPENROUTER_API_KEY,
+			baseUrl: router.data.OPENROUTER_BASE_URL,
+			model: router.data.OPENROUTER_MODEL,
+			maxPromptPrice: router.data.OPENROUTER_MAX_PROMPT_PRICE,
+			maxCompletionPrice: router.data.OPENROUTER_MAX_COMPLETION_PRICE,
 		});
 	}
 	return { provider, limits, backends };

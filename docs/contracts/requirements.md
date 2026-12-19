@@ -8,6 +8,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 - [OpenAPI](openapi.json) and [normalized Live observations](live-observations.schema.json)
 - [Phase 2 queue, contract and authorization tests](../../tests/integration/walking.test.ts)
 - [Phase 4 reasoning controls and evidence](../runbooks/reasoning-smoke.md)
+- [Database restore and legacy MCP rehearsal](../runbooks/restore-and-rollback.md)
 - [Phase 3 outbound integration tests](../../tests/integration/outbound.test.ts), [live smoke procedure](../runbooks/outbound-smoke.md) and [live acceptance evidence](../runbooks/outbound-smoke.md#phase-3-live-acceptance)
 
 ## Product scope
@@ -43,17 +44,17 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R27](../../docs/PRD.md) | 5 | conditional carrier REFER with actual target confirmation |
 | [R28](../../docs/PRD.md) | 2 and 6 | cross-worker global and per-task capacity |
 | [R29](../../docs/PRD.md) | 3 and 4 | voice and reasoning responsibilities and action gateway |
-| [R30](../../docs/PRD.md) | 0 and 4 | Codex App Server adapter and offline resume verified; product-runtime inference and OpenRouter pending |
+| [R30](../../docs/PRD.md) | 0 and 4 | Codex App Server resume and OpenRouter bounded tool calling verified offline; product-runtime inference pending |
 | [R31](../../docs/PRD.md) | 4 | validated plans and permitted disclosure |
 | [R32](../../docs/PRD.md) | 0 and 4 | loopback sideband transcript context and correlated commentary verified; live Phase 4 call pending |
-| [R33](../../docs/PRD.md) | 4 | soft progress and hard deadline wired; cancellation, close and supersession tested |
-| [R34](../../docs/PRD.md) | 4 and 6 | durable checkpoint and missing-rollout recovery wired; cross-call context pending |
+| [R33](../../docs/PRD.md) | 4 | soft progress, hard deadline, cancellation, close and supersession tested |
+| [R34](../../docs/PRD.md) | 4 and 6 | durable checkpoints, missing-rollout recovery and cross-call context verified offline |
 | [R35](../../docs/PRD.md) | 4 and 5 | restricted caller executor and empty MCP list verified locally; expanded scoped tools pending |
 | [R36](../../docs/PRD.md) | 5 | authenticated voice-initiated reasoning and continuation |
 | [R37](../../docs/PRD.md) | 4 and 5 | profile schema, policies and overrides |
 | [R38](../../docs/PRD.md) | 0 and 5 | language switching and EN/RU/HY quality |
 | [R39](../../docs/PRD.md) | 4 | scoped external knowledge access |
-| [R40](../../docs/PRD.md) | 4 | configured fallback without escalation |
+| [R40](../../docs/PRD.md) | 4 | explicit backend selection and fail-closed routing verified; configured cross-backend fallback pending |
 | [R41](../../docs/PRD.md) | 1 and 2 | exact legacy MCP fixture and additive v2 tools |
 | [R42](../../docs/PRD.md) | 1 and 4 | canonical objective-only create and plan schema |
 | [R43](../../docs/PRD.md) | 1 and 6 | configuration narrowing and durable policy |

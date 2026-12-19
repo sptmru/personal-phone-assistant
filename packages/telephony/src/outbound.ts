@@ -13,6 +13,7 @@ export type Observation = { id: string } & (
 
 export type Sideband = {
 	signal: AbortSignal;
+	isCurrent(delegationId: string): boolean;
 	append(
 		delegationId: string,
 		content: string,

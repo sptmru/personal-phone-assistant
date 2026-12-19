@@ -6,7 +6,7 @@ const yes = z
 	.default("false")
 	.transform((value) => value === "true");
 const optional = z.string().min(1).optional();
-const httpsUrl = z.url().refine((value) => {
+export const httpsUrl = z.url().refine((value) => {
 	const url = new URL(value);
 	return (
 		url.protocol === "https:" &&
@@ -50,6 +50,13 @@ const configSchema = z.object({
 		.default("info"),
 	ENABLE_OUTBOUND: yes,
 	ENABLE_CODEX_REASONING: yes,
+	ENABLE_OPENROUTER_REASONING: yes,
+	OUTBOUND_LIVE_MAX_CALLS_PER_TASK: z.coerce
+		.number()
+		.int()
+		.min(1)
+		.max(3)
+		.default(1),
 	OUTBOUND_ALLOWED_NUMBERS: json(z.array(phone), "[]"),
 	OUTBOUND_MAX_DURATION_SECONDS: z.coerce
 		.number()
@@ -86,9 +93,15 @@ export function readConfig(
 	if (
 		config.APP_MODE === "live-test" &&
 		config.ENABLE_OUTBOUND &&
-		config.OUTBOUND_ALLOWED_NUMBERS.length !== 1
+		(config.OUTBOUND_ALLOWED_NUMBERS.length < 1 ||
+			config.OUTBOUND_ALLOWED_NUMBERS.length >
+				config.OUTBOUND_LIVE_MAX_CALLS_PER_TASK ||
+			new Set(config.OUTBOUND_ALLOWED_NUMBERS).size !==
+				config.OUTBOUND_ALLOWED_NUMBERS.length)
 	) {
-		throw new Error("Live test requires exactly one allowed outbound number");
+		throw new Error(
+			"Live test requires a distinct allowlist within the approved maximum calls per task",
+		);
 	}
 	for (const key of ["id", "token"] as const) {
 		if (
