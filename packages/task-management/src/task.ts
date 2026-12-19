@@ -10,6 +10,7 @@ export const taskStates = [
 ] as const;
 export type TaskState = (typeof taskStates)[number];
 export type Outcome = "SUCCESS" | "PARTIAL" | "UNSUCCESSFUL" | "UNKNOWN";
+export type ExecutionMode = "local-test" | "live-test";
 export type TaskResult = {
 	outcome: Outcome;
 	legacyOutcome?:
@@ -50,7 +51,7 @@ export type Task = {
 };
 export type CallAttempt = {
 	id: string;
-	state: "starting" | "uncertain" | "dialing" | "active" | "ended";
+	state: "starting" | "uncertain" | "dialing" | "ringing" | "active" | "ended";
 	outcome:
 		| "answered"
 		| "busy"
@@ -62,10 +63,15 @@ export type CallAttempt = {
 	createdAt: Date;
 	endedAt: Date | null;
 	costCents: number | null;
+	usageSeconds?: number | null;
+	observationGap?: boolean;
 	segments: Array<{
 		id: string;
 		speaker: "agent" | "recipient" | "unknown";
 		text: string;
+		observedAt?: string;
+		startMs?: number;
+		endMs?: number;
 	}> | null;
 };
 export type TaskCursor = { date: Date; id: string };
@@ -75,6 +81,7 @@ export type CreateIntent = {
 	request: TaskRequest;
 	notBefore: Date;
 	deadline: Date;
+	mode: ExecutionMode;
 	checkAdmission(): void;
 };
 export interface TaskStore {

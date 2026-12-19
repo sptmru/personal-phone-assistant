@@ -4,7 +4,12 @@ import {
 	type Actor,
 	requireScope,
 } from "../../shared-kernel/src/errors.js";
-import type { TaskCursor, TaskRequest, TaskStore } from "./task.js";
+import type {
+	ExecutionMode,
+	TaskCursor,
+	TaskRequest,
+	TaskStore,
+} from "./task.js";
 
 export class Tasks {
 	constructor(
@@ -12,6 +17,7 @@ export class Tasks {
 		private readonly admission: {
 			enabled: boolean;
 			allowedNumbers: readonly string[];
+			mode?: ExecutionMode;
 		},
 		private readonly clock: () => Date = () => new Date(),
 	) {}
@@ -24,15 +30,28 @@ export class Tasks {
 		requireScope(actor, "calls:write");
 		const now = this.clock();
 		const notBefore = options.notBefore ?? now;
-		const deadline = options.deadline ?? new Date(now.getTime() + 86_400_000);
+		const liveWindowEnd = now.getTime() + 600_000;
+		const deadline =
+			options.deadline ??
+			new Date(
+				this.admission.mode === "live-test"
+					? liveWindowEnd
+					: now.getTime() + 86_400_000,
+			);
 		return this.store.create({
 			actorId: actor.id,
 			idempotencyKey: options.idempotencyKey ?? randomUUID(),
 			request,
 			notBefore,
 			deadline,
+			mode: this.admission.mode ?? "local-test",
 			checkAdmission: () => {
-				if (deadline <= notBefore || deadline <= now)
+				if (
+					deadline <= notBefore ||
+					deadline <= now ||
+					(this.admission.mode === "live-test" &&
+						deadline.getTime() > liveWindowEnd)
+				)
 					throw new AppError(
 						"INVALID_WINDOW",
 						422,
@@ -47,6 +66,21 @@ export class Tasks {
 				const phones = request.legacyTarget
 					? [request.legacyTarget]
 					: (request.contacts ?? []).map((contact) => contact.phone);
+				if (
+					this.admission.mode === "live-test" &&
+					(phones.length !== 1 ||
+						(request.reasoning_backend &&
+							request.reasoning_backend !== "native") ||
+						request.autonomy === "supervised" ||
+						(request.profile && request.profile !== "default") ||
+						(request.trunk && request.trunk !== "default"))
+				) {
+					throw new AppError(
+						"UNSUPPORTED_LIVE_TEST_REQUEST",
+						422,
+						"Live test requires one destination and the default native profile and trunk.",
+					);
+				}
 				if (
 					phones.some(
 						(number) => !this.admission.allowedNumbers.includes(number),

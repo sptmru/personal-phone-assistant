@@ -1,5 +1,8 @@
 import type { z } from "zod";
-import type { Actor } from "../../../packages/shared-kernel/src/errors.js";
+import {
+	AppError,
+	type Actor,
+} from "../../../packages/shared-kernel/src/errors.js";
 import type { Tasks } from "../../../packages/task-management/src/service.js";
 import {
 	checkResultSchema,
@@ -82,4 +85,16 @@ export async function listCanonicalTasks(
 		next_cursor:
 			rows.length > limit ? cursorFor(page[page.length - 1], actor.id) : null,
 	};
+}
+
+export async function inspectCall(
+	tasks: Tasks,
+	actor: Actor,
+	taskId: string,
+	callId: string,
+) {
+	const { task, attempts } = await tasks.inspect(actor, taskId);
+	const call = attempts.find((attempt) => attempt.id === callId);
+	if (!call) throw new AppError("CALL_NOT_FOUND", 404, "Call not found.");
+	return { task, call };
 }

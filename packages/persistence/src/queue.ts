@@ -10,7 +10,13 @@ import { outbox, tasks, workers } from "./schema.js";
 import { recordState } from "./task-store.js";
 
 export const taskQueue = "task-execution";
-type TaskJob = { taskId: string; operationKey: string };
+export const liveQueue = "live-outbound";
+export type TaskJob = { taskId: string; operationKey: string };
+type LiveWorker = {
+	run(job: TaskJob): Promise<void>;
+	recover(): Promise<void>;
+	stop(): Promise<void>;
+};
 
 export async function migrateDatabase(url: string) {
 	const database = connect(url);
@@ -32,6 +38,11 @@ export async function migrateDatabase(url: string) {
 			retryBackoff: true,
 			retryDelay: 1,
 		});
+		await queue.createQueue(liveQueue, {
+			retryLimit: 10,
+			retryDelay: 3,
+			expireInSeconds: 300,
+		});
 	} finally {
 		await queue.stop();
 		await database.close();
@@ -49,7 +60,7 @@ export async function dispatchOutbox(db: Database, queue: PgBoss) {
 			.for("update", { skipLocked: true });
 		for (const record of records) {
 			const job = await queue.send(
-				taskQueue,
+				record.type === "LIVE_OUTBOUND" ? liveQueue : taskQueue,
 				{
 					taskId: record.taskId,
 					operationKey: record.operationKey,
@@ -79,7 +90,12 @@ async function completeLocalTask(db: Database, job: TaskJob) {
 			.from(tasks)
 			.where(eq(tasks.id, job.taskId))
 			.for("update");
-		if (!task || terminal(task.state) || task.cancellationRequested) return;
+		if (
+			task?.mode !== "local-test" ||
+			terminal(task.state) ||
+			task.cancellationRequested
+		)
+			return;
 		const expired = task.deadline <= new Date();
 		if (!expired)
 			await recordState(
@@ -115,6 +131,7 @@ export async function startQueueWorker(
 	db: Database,
 	logger: Logger,
 	localTest: boolean,
+	live?: LiveWorker,
 ) {
 	const queue = new PgBoss({
 		connectionString: url,
@@ -131,10 +148,15 @@ export async function startQueueWorker(
 		if (busy) return busy;
 		busy = (async () => {
 			await dispatchOutbox(db, queue);
-			if (localTest) {
+			await live?.recover();
+			if (localTest || live) {
 				await db
 					.insert(workers)
-					.values({ id: workerId, heartbeatAt: new Date() })
+					.values({
+						id: workerId,
+						mode: live ? "live-test" : "local-test",
+						heartbeatAt: new Date(),
+					})
 					.onConflictDoUpdate({
 						target: workers.id,
 						set: { heartbeatAt: new Date() },
@@ -157,6 +179,15 @@ export async function startQueueWorker(
 				},
 			);
 		}
+		if (live) {
+			await queue.work<TaskJob>(
+				liveQueue,
+				{ pollingIntervalSeconds: 0.5 },
+				async (jobs) => {
+					for (const job of jobs) await live.run(job.data);
+				},
+			);
+		}
 		await pump();
 	} catch (error) {
 		await queue.stop();
@@ -165,11 +196,15 @@ export async function startQueueWorker(
 	const interval = setInterval(() => {
 		void pump().catch(() => logger.error("Task dispatch or heartbeat failed"));
 	}, 500);
-	logger.info({ localTest }, "Task queue worker started");
+	logger.info(
+		{ mode: live ? "live-test" : localTest ? "local-test" : "disabled" },
+		"Task queue worker started",
+	);
 	return {
 		async stop() {
 			clearInterval(interval);
 			await busy?.catch(() => undefined);
+			await live?.stop();
 			await queue.stop();
 			await db.delete(workers).where(eq(workers.id, workerId));
 		},

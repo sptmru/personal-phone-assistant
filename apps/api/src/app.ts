@@ -14,15 +14,27 @@ import type { Config } from "../../../packages/shared-kernel/src/config.js";
 import { AppError } from "../../../packages/shared-kernel/src/errors.js";
 import { Tasks } from "../../../packages/task-management/src/service.js";
 import { taskStates } from "../../../packages/task-management/src/task.js";
-import { createTask, resultView, taskId, taskView } from "./contracts.js";
+import {
+	callView,
+	createTask,
+	resultView,
+	taskId,
+	taskView,
+	transcriptView,
+} from "./contracts.js";
 import { registerMcp } from "./mcp.js";
-import { createCanonicalTask, listCanonicalTasks } from "./use-cases.js";
+import {
+	createCanonicalTask,
+	inspectCall,
+	listCanonicalTasks,
+} from "./use-cases.js";
 
 const page = z.strictObject({
 	limit: z.coerce.number().int().min(1).max(100).default(50),
 	cursor: z.string().max(512).optional(),
 });
 const idempotency = z.string().trim().min(1).max(120).optional();
+const callIds = taskId.extend({ callId: z.uuid() });
 
 export async function buildApi(db: Database, config: Config) {
 	const app = Fastify({
@@ -33,7 +45,8 @@ export async function buildApi(db: Database, config: Config) {
 	});
 	const store = new PostgresTasks(db);
 	const tasks = new Tasks(store, {
-		enabled: config.ENABLE_OUTBOUND,
+		enabled: config.APP_MODE !== "disabled" && config.ENABLE_OUTBOUND,
+		mode: config.APP_MODE === "live-test" ? "live-test" : "local-test",
 		allowedNumbers: config.OUTBOUND_ALLOWED_NUMBERS,
 	});
 	const owner =
@@ -101,10 +114,13 @@ export async function buildApi(db: Database, config: Config) {
 	app.get("/healthz", async () => ({ status: "ok" }));
 	app.get("/readyz", async (_request, reply) => {
 		try {
+			const queue =
+				config.APP_MODE === "live-test" ? "live-outbound" : "task-execution";
 			const control = await db.execute<{ ready: boolean }>(sql`
-        select exists (select 1 from pgboss.queue where name = 'task-execution')
-          and exists (select 1 from worker_readiness where heartbeat_at > now() - interval '10 seconds') ready`);
-			if (config.APP_MODE === "local-test" && control.rows[0]?.ready)
+        select exists (select 1 from pgboss.queue where name = ${queue})
+          and exists (select 1 from worker_readiness where mode = ${config.APP_MODE}
+          and heartbeat_at > now() - interval '10 seconds') ready`);
+			if (config.APP_MODE !== "disabled" && control.rows[0]?.ready)
 				return { status: "ok" };
 		} catch {
 			/* Missing migration or database. */
@@ -170,6 +186,19 @@ export async function buildApi(db: Database, config: Config) {
 			taskId.parse(request.params).taskId,
 		);
 		return resultView(task, attempts);
+	});
+	app.get("/v2/tasks/:taskId/calls/:callId", async (request) => {
+		const identity = await actor(request);
+		const { taskId, callId } = callIds.parse(request.params);
+		const { task, call } = await inspectCall(tasks, identity, taskId, callId);
+		return callView(task, call);
+	});
+	app.get("/v2/tasks/:taskId/calls/:callId/transcript", async (request) => {
+		const identity = await actor(request);
+		const { taskId, callId } = callIds.parse(request.params);
+		const { limit, cursor } = page.parse(request.query);
+		const { call } = await inspectCall(tasks, identity, taskId, callId);
+		return transcriptView(call, limit, cursor);
 	});
 	app.post("/v2/tasks/:taskId/cancel", async (request) => {
 		const identity = await actor(request);

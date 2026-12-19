@@ -16,6 +16,7 @@ import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/share
 import type { Scope } from "../../shared-kernel/src/errors.js";
 import type {
 	CallAttempt,
+	ExecutionMode,
 	TaskRequest,
 	TaskResult,
 	TaskState,
@@ -31,6 +32,7 @@ export const tasks = pgTable(
 		actorId: text("actor_id").notNull(),
 		idempotencyKey: text("idempotency_key").notNull(),
 		request: jsonb("request").$type<TaskRequest>().notNull(),
+		mode: text("mode").$type<ExecutionMode>().notNull().default("local-test"),
 		state: text("state").$type<TaskState>().notNull(),
 		result: jsonb("result").$type<TaskResult>(),
 		cancellationRequested: boolean("cancellation_requested")
@@ -84,6 +86,8 @@ export const callAttempts = pgTable(
 		createdAt: time("created_at").notNull().defaultNow(),
 		endedAt: time("ended_at"),
 		costCents: doublePrecision("cost_cents"),
+		usageSeconds: doublePrecision("usage_seconds"),
+		observationGap: boolean("observation_gap").notNull().default(false),
 		segments: jsonb("segments").$type<CallAttempt["segments"]>(),
 	},
 	(table) => [
@@ -135,7 +139,9 @@ export const operations = pgTable(
 			.references(() => tasks.id, { onDelete: "cascade" }),
 		type: text("type").notNull(),
 		state: text("state").notNull(),
+		attemptId: uuid("attempt_id").references(() => callAttempts.id),
 		sessionRef: text("session_ref"),
+		stopAt: time("stop_at"),
 		leaseOwner: text("lease_owner"),
 		leaseUntil: time("lease_until"),
 		activeSlot: integer("active_slot"),
@@ -150,6 +156,7 @@ export const operations = pgTable(
 
 export const workers = pgTable("worker_readiness", {
 	id: uuid("id").primaryKey(),
+	mode: text("mode").$type<ExecutionMode>().notNull().default("local-test"),
 	heartbeatAt: time("heartbeat_at").notNull(),
 });
 

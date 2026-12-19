@@ -28,3 +28,5 @@ curl -fsS http://127.0.0.1:18080/v2/tasks \
 Read the returned task ID through `GET /v2/tasks/{taskId}` or the legacy MCP tools at `/mcp`. The open API contract is available at `/openapi.json`. Keep `/healthz`, `/readyz` and `/metrics` on the private operational interface when configuring ingress.
 
 Run `docker compose -p ppa-v2-check down -v` to remove this disposable project and its database. For development, run `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint` and `pnpm test` with Node 22.24 or newer in the supported range and Docker available for Testcontainers.
+
+The [outbound SIP smoke runbook](docs/runbooks/outbound-smoke.md) covers the dedicated live-test configuration, MCP evidence and uncertain-call reconciliation.

@@ -8,6 +8,7 @@ COPY packages/authorization/package.json packages/authorization/
 COPY packages/persistence/package.json packages/persistence/
 COPY packages/shared-kernel/package.json packages/shared-kernel/
 COPY packages/task-management/package.json packages/task-management/
+COPY packages/telephony/package.json packages/telephony/
 
 FROM tooling AS build
 RUN pnpm install --frozen-lockfile

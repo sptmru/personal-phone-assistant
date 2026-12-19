@@ -8,6 +8,13 @@
 			"when": 1797640218030,
 			"tag": "0000_parallel_gideon",
 			"breakpoints": true
+		},
+		{
+			"idx": 1,
+			"version": "7",
+			"when": 1797641258073,
+			"tag": "0001_live_outbound",
+			"breakpoints": true
 		}
 	]
 }

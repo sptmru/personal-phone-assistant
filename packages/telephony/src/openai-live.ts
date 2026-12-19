@@ -1,0 +1,248 @@
+import { randomUUID } from "node:crypto";
+import WebSocket, { type ClientOptions } from "ws";
+import { z } from "zod";
+import type { Observation, OutboundTelephony, Submission } from "./outbound.js";
+
+type Settings = {
+	apiKey: string;
+	projectId?: string;
+	providerUrl: string;
+	callerNumber: string;
+	username: string;
+	password: string;
+};
+
+const sessionId = z.string().regex(/^[A-Za-z0-9_-]{1,256}$/);
+const eventId = z.string().min(1).max(256);
+const created = z.object({
+	session: z.object({ id: sessionId }),
+	transport: z.object({ type: z.literal("sip") }),
+});
+const eventHeader = z.object({
+	event_id: eventId,
+	type: z.string(),
+	session_id: sessionId.optional(),
+});
+const closed = z.object({
+	session: z.object({ id: sessionId }),
+	usage: z.object({ seconds: z.number().nonnegative() }),
+	reason: z.enum([
+		"close_requested",
+		"expired",
+		"content",
+		"remote_hangup",
+		"connection_lost",
+	]),
+});
+const rejectedCreate = new Set([400, 401, 403, 404, 422, 429]);
+
+export function readObservation(
+	payload: unknown,
+	session: string,
+): Observation | undefined {
+	const header = eventHeader.safeParse(payload);
+	if (
+		!header.success ||
+		(header.data.session_id && header.data.session_id !== session)
+	)
+		return;
+	const { type, event_id: id } = header.data;
+	switch (type) {
+		case "transport.ringing":
+			return { id, kind: "ringing" };
+		case "transport.answered":
+			return { id, kind: "answered" };
+		case "transport.failed":
+			return { id, kind: "failed" };
+		case "session.closed": {
+			const event = closed.safeParse(payload);
+			if (event.success && event.data.session.id === session) {
+				return {
+					id,
+					kind: "closed",
+					reason: event.data.reason,
+					seconds: event.data.usage.seconds,
+				};
+			}
+			return;
+		}
+		case "session.input_transcript.delta":
+		case "session.output_transcript.delta": {
+			const event = z
+				.object({
+					delta: z.string().min(1).max(2048),
+					start_ms: z.number().int().nonnegative().optional(),
+					end_ms: z.number().int().nonnegative().optional(),
+				})
+				.safeParse(payload);
+			if (event.success) {
+				return {
+					id,
+					kind: "transcript",
+					speaker:
+						type === "session.input_transcript.delta" ? "recipient" : "agent",
+					delta: event.data.delta,
+					startMs: event.data.start_ms,
+					endMs: event.data.end_ms,
+				};
+			}
+			return;
+		}
+		case "session.delegation.created": {
+			const event = z
+				.object({
+					delegation: z.object({ id: eventId, target: z.literal("client") }),
+				})
+				.safeParse(payload);
+			if (event.success) {
+				return {
+					id,
+					kind: "delegation",
+					delegationId: event.data.delegation.id,
+				};
+			}
+		}
+	}
+}
+
+export class OpenAiLive implements OutboundTelephony {
+	private readonly headers: Record<string, string>;
+
+	constructor(
+		private readonly settings: Settings,
+		private readonly send: typeof fetch = fetch,
+		private readonly connect: (
+			url: string,
+			options: ClientOptions,
+		) => WebSocket = (url, options) => new WebSocket(url, options),
+	) {
+		this.headers = { Authorization: `Bearer ${settings.apiKey}` };
+		if (settings.projectId) this.headers["OpenAI-Project"] = settings.projectId;
+	}
+
+	private post(path: string, body?: unknown) {
+		return this.send(`https://api.openai.com/v1/live/sessions${path}`, {
+			method: "POST",
+			headers: {
+				...this.headers,
+				...(body ? { "Content-Type": "application/json" } : {}),
+			},
+			body: body ? JSON.stringify(body) : undefined,
+			signal: AbortSignal.timeout(body ? 8000 : 2500),
+			redirect: "error",
+		});
+	}
+
+	async create(number: string, instructions: string): Promise<Submission> {
+		try {
+			const response = await this.post("", {
+				session: {
+					model: "gpt-live-1.2",
+					store: false,
+					instructions,
+					audio: { output: { voice: "marin" } },
+					delegation: { type: "client" },
+				},
+				transport: {
+					type: "sip",
+					destination: number,
+					trunk: {
+						provider_url: this.settings.providerUrl,
+						caller_number: this.settings.callerNumber,
+						auth: {
+							type: "digest",
+							username: this.settings.username,
+							password: this.settings.password,
+						},
+						audio_codec_preferences: ["PCMU", "PCMA"],
+					},
+				},
+			});
+			if (response.status !== 201) {
+				void response.body?.cancel().catch(() => undefined);
+				return {
+					status: rejectedCreate.has(response.status) ? "rejected" : "unknown",
+				};
+			}
+			const session = created.parse(await response.json()).session.id;
+			return { status: "accepted", sessionId: session };
+		} catch {
+			return { status: "unknown" };
+		}
+	}
+
+	async hangup(id: string) {
+		try {
+			const response = await this.post(`/${encodeURIComponent(id)}/hangup`);
+			void response.body?.cancel().catch(() => undefined);
+			return response.status === 200;
+		} catch {
+			return false;
+		}
+	}
+
+	async observe(
+		id: string,
+		signal: AbortSignal,
+		handle: (event: Observation) => Promise<boolean>,
+	) {
+		if (signal.aborted) return;
+		const socket = this.connect(
+			`wss://api.openai.com/v1/live/sessions/${encodeURIComponent(id)}/attach`,
+			{ headers: this.headers, handshakeTimeout: 2500, maxPayload: 512 * 1024 },
+		);
+		let processing = Promise.resolve();
+		let pending = 0;
+		let stopped = false;
+		const stop = () => {
+			stopped = true;
+			socket.terminate();
+		};
+		signal.addEventListener("abort", stop, { once: true });
+		socket.on("error", stop);
+		socket.on("message", (value, binary) => {
+			if (binary || stopped) return;
+			if (pending >= 256) return stop();
+			let observation: Observation | undefined;
+			try {
+				observation = readObservation(JSON.parse(value.toString()), id);
+			} catch {
+				return;
+			}
+			if (!observation) return;
+			const event = observation;
+			pending++;
+			processing = processing
+				.then(async () => {
+					if (signal.aborted || stopped) return;
+					if (
+						(await handle(event)) &&
+						event.kind === "delegation" &&
+						socket.readyState === WebSocket.OPEN
+					) {
+						socket.send(
+							JSON.stringify({
+								type: "session.commentary.append",
+								event_id: randomUUID(),
+								delegation_id: event.delegationId,
+								content:
+									"External lookup and actions are unavailable. Continue the conversation using only information already shared on this call.",
+							}),
+						);
+					}
+				})
+				.catch(stop)
+				.finally(() => {
+					pending--;
+				});
+		});
+		try {
+			await new Promise<void>((resolve) =>
+				socket.once("close", () => resolve()),
+			);
+			await processing;
+		} finally {
+			signal.removeEventListener("abort", stop);
+		}
+	}
+}

@@ -15,6 +15,7 @@ import {
 } from "../../../packages/shared-kernel/src/errors.js";
 import type { Tasks } from "../../../packages/task-management/src/service.js";
 import {
+	callView,
 	createTask,
 	legacyAttempts,
 	legacyCreate,
@@ -23,9 +24,11 @@ import {
 	resultView,
 	taskId,
 	taskView,
+	transcriptView,
 } from "./contracts.js";
 import {
 	createCanonicalTask,
+	inspectCall,
 	legacyCreateTask,
 	listCanonicalTasks,
 } from "./use-cases.js";
@@ -92,17 +95,18 @@ function serverFor(tasks: Tasks, actor: Actor) {
 			...status,
 			attemptCount: attempts.length,
 			attempts: legacyAttempts(attempts),
-			result: task.result
-				? {
-						outcome: status.outcome,
-						summary: task.result.summary,
-						evidence: task.result.evidence ?? [],
-						...(task.result.data !== undefined && { data: task.result.data }),
-						...(task.result.dataStatus && {
-							dataStatus: task.result.dataStatus,
-						}),
-					}
-				: null,
+			result:
+				task.result && status.outcome
+					? {
+							outcome: status.outcome,
+							summary: task.result.summary,
+							evidence: task.result.evidence ?? [],
+							...(task.result.data !== undefined && { data: task.result.data }),
+							...(task.result.dataStatus && {
+								dataStatus: task.result.dataStatus,
+							}),
+						}
+					: null,
 		};
 	});
 	tool("get_call_transcript", taskId, "calls:read", async ({ taskId }) => {
@@ -111,7 +115,12 @@ function serverFor(tasks: Tasks, actor: Actor) {
 			...legacyStatus(task),
 			attempts: attempts.map((attempt) => ({
 				attemptId: attempt.id,
-				segments: attempt.segments,
+				segments:
+					attempt.segments?.map(({ id, speaker, text }) => ({
+						id,
+						speaker,
+						text,
+					})) ?? null,
 			})),
 		};
 	});
@@ -159,6 +168,30 @@ function serverFor(tasks: Tasks, actor: Actor) {
 			return { result: resultView(task, attempts) };
 		},
 		"Get the observed task result.",
+	);
+	const callIds = canonId.extend({ call_id: z.uuid() });
+	tool(
+		"get_call_details",
+		callIds,
+		"calls:read",
+		async ({ task_id, call_id }) => {
+			const { task, call } = await inspectCall(tasks, actor, task_id, call_id);
+			return callView(task, call);
+		},
+		"Get call progress and confirmed provider usage.",
+	);
+	tool(
+		"get_call_segments",
+		callIds.extend({
+			limit: z.number().int().min(1).max(100).default(50),
+			cursor: z.string().max(512).optional(),
+		}),
+		"calls:read",
+		async ({ task_id, call_id, limit, cursor }) => {
+			const { call } = await inspectCall(tasks, actor, task_id, call_id);
+			return transcriptView(call, limit, cursor);
+		},
+		"Get transcript fragments containing untrusted caller speech.",
 	);
 	tool(
 		"list_tasks",

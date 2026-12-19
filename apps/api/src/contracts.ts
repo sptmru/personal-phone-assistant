@@ -100,6 +100,7 @@ export function checkResultSchema(schema: Record<string, unknown> | undefined) {
 
 function legacyOutcome(task: Task) {
 	if (!task.result) return null;
+	if (task.result.limitations.includes("CALL_TERMINATION_PENDING")) return null;
 	if (task.result.legacyOutcome) return task.result.legacyOutcome;
 	const map = {
 		SUCCESS: "succeeded",
@@ -111,6 +112,8 @@ function legacyOutcome(task: Task) {
 }
 
 export function legacyState(task: Task) {
+	if (task.result?.limitations.includes("CALL_TERMINATION_PENDING"))
+		return "finalizing";
 	if (task.state === "CREATED" || task.state === "QUEUED") return "queued";
 	if (
 		task.state === "COMPLETED" ||
@@ -135,12 +138,86 @@ export function legacyStatus(task: Task) {
 export function legacyAttempts(attempts: CallAttempt[]) {
 	return attempts.map((attempt) => ({
 		attemptId: attempt.id,
-		state: attempt.state,
+		state: attempt.state === "ringing" ? "dialing" : attempt.state,
 		outcome: attempt.outcome,
 		createdAt: attempt.createdAt.toISOString(),
 		endedAt: attempt.endedAt?.toISOString() ?? null,
 		voiceRuntimeCostCents: attempt.costCents,
 	}));
+}
+
+export function callView(task: Task, call: CallAttempt) {
+	const states = {
+		starting: "INITIATING",
+		dialing: "INITIATING",
+		ringing: "RINGING",
+		active: "CONNECTED",
+		uncertain: "UNCERTAIN",
+		ended: "ENDED",
+	} as const;
+	const outcomes = {
+		answered: "UNKNOWN",
+		busy: "BUSY",
+		no_answer: "NO_ANSWER",
+		rejected: "REJECTED",
+		error: "TECHNICAL_FAILURE",
+		unknown: "UNKNOWN",
+	} as const;
+	return {
+		task_id: task.id,
+		call_id: call.id,
+		direction: "outbound",
+		state: task.result?.limitations.includes("CALL_TERMINATION_PENDING")
+			? "TERMINATING"
+			: states[call.state],
+		outcome: call.outcome ? outcomes[call.outcome] : null,
+		created_at: call.createdAt.toISOString(),
+		ended_at: call.endedAt?.toISOString() ?? null,
+		observation_gap: call.observationGap ?? false,
+		usage_seconds: call.usageSeconds ?? null,
+	};
+}
+
+export function transcriptView(
+	call: CallAttempt,
+	limit: number,
+	cursor?: string,
+) {
+	const segments = call.segments ?? [];
+	const start =
+		cursor === undefined
+			? 0
+			: segments.findIndex(
+					({ id }) =>
+						Buffer.from(JSON.stringify([call.id, id])).toString("base64url") ===
+						cursor,
+				) + 1;
+	if (cursor !== undefined && start === 0)
+		throw new AppError("INVALID_CURSOR", 400, "Invalid transcript cursor.");
+	const selected = segments.slice(start, start + limit);
+	const speakers = {
+		recipient: "user",
+		agent: "assistant",
+		unknown: "unknown",
+	};
+	return {
+		items: selected.map((segment) => ({
+			segment_id: segment.id,
+			speaker: speakers[segment.speaker],
+			text: segment.text,
+			observed_at: segment.observedAt ?? call.createdAt.toISOString(),
+			start_ms: segment.startMs ?? null,
+			end_ms: segment.endMs ?? null,
+			status: "fragment",
+			provenance: "openai-live",
+		})),
+		next_cursor:
+			start + selected.length < segments.length
+				? Buffer.from(
+						JSON.stringify([call.id, selected[selected.length - 1].id]),
+					).toString("base64url")
+				: null,
+	};
 }
 
 export function taskView(task: Task, attempts: CallAttempt[]) {

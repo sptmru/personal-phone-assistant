@@ -26,7 +26,8 @@ export class PostgresTasks implements TaskStore {
 	constructor(private readonly db: Database) {}
 
 	create(intent: CreateIntent) {
-		const { actorId, idempotencyKey, request, notBefore, deadline } = intent;
+		const { actorId, idempotencyKey, request, notBefore, deadline, mode } =
+			intent;
 		return this.db.transaction(async (tx) => {
 			await tx.execute(
 				sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify([actorId, idempotencyKey])}, 0))`,
@@ -61,6 +62,7 @@ export class PostgresTasks implements TaskStore {
 					request,
 					notBefore,
 					deadline,
+					mode,
 					state: "QUEUED",
 				})
 				.returning();
@@ -74,7 +76,7 @@ export class PostgresTasks implements TaskStore {
 			await tx.insert(outbox).values({
 				taskId: task.id,
 				operationKey: `task:${task.id}:execute`,
-				type: "TASK_EXECUTE",
+				type: mode === "live-test" ? "LIVE_OUTBOUND" : "TASK_EXECUTE",
 				startAfter: notBefore,
 			});
 			return task;
@@ -118,7 +120,15 @@ export class PostgresTasks implements TaskStore {
 				.where(eq(tasks.id, id))
 				.for("update");
 			if (!task || terminal(task.state)) return task;
-			const cancelled = result("UNKNOWN", "Cancellation completed.");
+			const cancelled = result(
+				"UNKNOWN",
+				task.mode === "live-test" && task.state === "RUNNING"
+					? "Task cancelled. Call termination is pending."
+					: "Cancellation completed.",
+				task.mode === "live-test" && task.state === "RUNNING"
+					? ["CALL_TERMINATION_PENDING"]
+					: [],
+			);
 			const [updated] = await tx
 				.update(tasks)
 				.set({

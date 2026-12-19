@@ -1,0 +1,5 @@
+{
+	"name": "@ppa/telephony",
+	"private": true,
+	"type": "module"
+}

@@ -42,7 +42,7 @@ const configSchema = z.object({
 		.refine(
 			(value) => /^[a-z]+:/i.test(value) && /^postgres(?:ql)?:/i.test(value),
 		),
-	APP_MODE: z.enum(["disabled", "local-test"]).default("disabled"),
+	APP_MODE: z.enum(["disabled", "local-test", "live-test"]).default("disabled"),
 	HTTP_HOST: z.string().min(1).default("127.0.0.1"),
 	HTTP_PORT: z.coerce.number().int().min(1).max(65535).default(8080),
 	LOG_LEVEL: z
@@ -82,6 +82,13 @@ export function readConfig(
 			`Invalid configuration keys: ${parsed.error.issues.map((issue) => issue.path.join(".")).join(", ")}`,
 		);
 	const config = parsed.data;
+	if (
+		config.APP_MODE === "live-test" &&
+		config.ENABLE_OUTBOUND &&
+		config.OUTBOUND_ALLOWED_NUMBERS.length !== 1
+	) {
+		throw new Error("Live test requires exactly one allowed outbound number");
+	}
 	for (const key of ["id", "token"] as const) {
 		if (
 			new Set(config.MCP_CLIENTS.map((entry) => entry[key])).size !==
