@@ -49,6 +49,7 @@ const configSchema = z.object({
 		.enum(["fatal", "error", "warn", "info", "debug", "silent"])
 		.default("info"),
 	ENABLE_OUTBOUND: yes,
+	ENABLE_CODEX_REASONING: yes,
 	OUTBOUND_ALLOWED_NUMBERS: json(z.array(phone), "[]"),
 	OUTBOUND_MAX_DURATION_SECONDS: z.coerce
 		.number()

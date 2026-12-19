@@ -26,9 +26,15 @@ import {
 } from "../../packages/persistence/src/queue.js";
 import {
 	callAttempts,
+	delegations,
 	operations,
+	reasoningSessions,
 	tasks,
 } from "../../packages/persistence/src/schema.js";
+import type {
+	ReasoningBackend,
+	ReasoningResult,
+} from "../../packages/reasoning/src/reasoning.js";
 import { readConfig } from "../../packages/shared-kernel/src/config.js";
 import { OpenAiLive } from "../../packages/telephony/src/openai-live.js";
 import type { OutboundTelephony } from "../../packages/telephony/src/outbound.js";
@@ -48,11 +54,12 @@ let container: StartedPostgreSqlContainer;
 let db: ReturnType<typeof connect>;
 let url: string;
 
-const config = () =>
+const config = (codex = false) =>
 	readConfig({
 		DATABASE_URL: url,
 		APP_MODE: "live-test",
 		ENABLE_OUTBOUND: "true",
+		ENABLE_CODEX_REASONING: String(codex),
 		OUTBOUND_ALLOWED_NUMBERS: JSON.stringify([number]),
 		OUTBOUND_MAX_DURATION_SECONDS: "60",
 		MCP_CLIENTS: JSON.stringify([
@@ -550,3 +557,160 @@ test("credentials, secure trunk, reservation and duration are required before li
 		}),
 	).toThrow(/SIP_PROVIDER_URL/);
 });
+
+test.each(["current", "cancel", "closed", "superseded"] as const)(
+	"Codex sideband result respects the %s fence",
+	async (scenario) => {
+		const sideband = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+		await once(sideband, "listening");
+		const address = sideband.address();
+		assert(address && typeof address !== "string");
+		const observed = Promise.withResolvers<WebSocket>();
+		const append = vi.fn();
+		const release = Promise.withResolvers<ReasoningResult>();
+		const started = Promise.withResolvers<AbortSignal>();
+		const run = vi.fn<ReasoningBackend["run"]>(
+			async (_input, _checkpoint, signal) => {
+				if (run.mock.calls.length === 1) {
+					started.resolve(signal);
+					return release.promise; // Also exercises an adapter that resolves despite cancellation.
+				}
+				return {
+					checkpoint: "current-thread",
+					content: "Current consultation",
+				};
+			},
+		);
+		const evt = (peer: WebSocket, type: string, event_id: string, extra = {}) =>
+			peer.send(JSON.stringify({ type, event_id, ...extra }));
+		const close = (peer: WebSocket) =>
+			evt(peer, "session.closed", "end", {
+				session: { id: sessionId },
+				reason: "remote_hangup",
+				usage: { seconds: 2 },
+			});
+		sideband.on("connection", (peer) => {
+			peer.on("message", (value) => append(JSON.parse(value.toString())));
+			evt(peer, "transport.answered", "answer");
+			evt(peer, "session.input_transcript.delta", "speech", {
+				delta: "Thursday is available.",
+				start_ms: 100,
+				end_ms: 200,
+			});
+			evt(peer, "session.delegation.created", "delegation-one", {
+				offset_ms: 250,
+				delegation: { id: "first", target: "client" },
+			});
+			observed.resolve(peer);
+		});
+		const tel = new OpenAiLive(
+			{
+				apiKey: "fixture",
+				providerUrl: "sips:fixture.pstn.twilio.com",
+				callerNumber: "+12025550145",
+				username: "fixture",
+				password: "fixture",
+			},
+			async (target) => {
+				if (String(target).endsWith("/hangup")) {
+					close(await observed.promise);
+					return new Response(null, { status: 200 });
+				}
+				return Response.json(
+					{ session: { id: sessionId }, transport: { type: "sip" } },
+					{ status: 201 },
+				);
+			},
+			() => new WebSocket(`ws://127.0.0.1:${address.port}`),
+		);
+		const api = await buildApi(db.db, config(true));
+		const store = new OutboundStore(db.db);
+		const worker = new LiveOutboundWorker(store, tel, limits, logger, {
+			codex: { run },
+		});
+		let dispatch: Promise<void> | undefined;
+		try {
+			const created = await api.inject({
+				method: "POST",
+				url: "/v2/tasks",
+				headers,
+				payload: {
+					objective: "Check availability",
+					contacts: [{ phone: number }],
+					reasoning_backend: "codex",
+				},
+			});
+			expect(created.statusCode).toBe(202);
+			const taskId = created.json().task_id;
+			dispatch = worker.run({ taskId, operationKey: `task:${taskId}:execute` });
+			const signal = await started.promise;
+			const peer = await observed.promise;
+			expect(run.mock.calls[0][0].evidence).toMatchObject([
+				{ text: "Thursday is available." },
+			]);
+			evt(peer, "session.output_transcript.delta", "other-speech", {
+				delta: "While I check...",
+				start_ms: 330,
+				end_ms: 450,
+			});
+			await expect
+				.poll(
+					async () =>
+						(await db.db.select().from(callAttempts))[0]?.segments?.length,
+				)
+				.toBe(2);
+
+			if (scenario === "cancel") {
+				await api.inject({
+					method: "POST",
+					url: `/v2/tasks/${taskId}/cancel`,
+					headers,
+				});
+			} else if (scenario === "closed") {
+				close(peer);
+				await expect.poll(() => signal.aborted).toBe(true);
+			} else if (scenario === "superseded") {
+				evt(peer, "session.delegation.created", "delegation-two", {
+					offset_ms: 500,
+					delegation: { id: "second", target: "client" },
+				});
+				await expect.poll(() => signal.aborted).toBe(true);
+			}
+			release.resolve({
+				content: "First consultation",
+				checkpoint: "first-thread",
+			});
+			if (scenario === "current" || scenario === "superseded") {
+				await expect.poll(() => append.mock.calls.length).toBe(1);
+				expect(append.mock.calls[0][0]).toMatchObject({
+					delegation_id: scenario === "current" ? "first" : "second",
+					content:
+						scenario === "current"
+							? "First consultation"
+							: "Current consultation",
+				});
+				await expect
+					.poll(
+						async () =>
+							(await db.db.select().from(reasoningSessions))[0]?.checkpoint,
+					)
+					.toBe(scenario === "current" ? "first-thread" : "current-thread");
+				close(peer);
+			} else {
+				await expect.poll(() => signal.aborted).toBe(true);
+				expect(append).not.toHaveBeenCalled();
+			}
+			await dispatch;
+			const records = await db.db.select().from(delegations);
+			expect(records.find((item) => item.providerId === "first")?.state).toBe(
+				scenario === "current" ? "COMPLETED" : "CANCELLED",
+			);
+		} finally {
+			release.resolve({});
+			await worker.stop();
+			await dispatch;
+			await api.close();
+			await new Promise<void>((resolve) => sideband.close(() => resolve()));
+		}
+	},
+);

@@ -15,6 +15,13 @@
 			"when": 1797641258073,
 			"tag": "0001_live_outbound",
 			"breakpoints": true
+		},
+		{
+			"idx": 2,
+			"version": "7",
+			"when": 1797642719322,
+			"tag": "0002_live_delegation",
+			"breakpoints": true
 		}
 	]
 }

@@ -18,6 +18,7 @@ export class Tasks {
 			enabled: boolean;
 			allowedNumbers: readonly string[];
 			mode?: ExecutionMode;
+			reasoningBackends?: readonly string[];
 		},
 		private readonly clock: () => Date = () => new Date(),
 	) {}
@@ -70,7 +71,10 @@ export class Tasks {
 					this.admission.mode === "live-test" &&
 					(phones.length !== 1 ||
 						(request.reasoning_backend &&
-							request.reasoning_backend !== "native") ||
+							request.reasoning_backend !== "native" &&
+							!this.admission.reasoningBackends?.includes(
+								request.reasoning_backend,
+							)) ||
 						request.autonomy === "supervised" ||
 						(request.profile && request.profile !== "default") ||
 						(request.trunk && request.trunk !== "default"))
@@ -78,7 +82,7 @@ export class Tasks {
 					throw new AppError(
 						"UNSUPPORTED_LIVE_TEST_REQUEST",
 						422,
-						"Live test requires one destination and the default native profile and trunk.",
+						"Live test requires one destination and an enabled backend with the default profile and trunk.",
 					);
 				}
 				if (

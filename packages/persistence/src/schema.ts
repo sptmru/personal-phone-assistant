@@ -197,3 +197,45 @@ export const oauthGrants = pgTable("oauth_grants", {
 	accessExpiresAt: time("access_expires_at").notNull(),
 	refreshExpiresAt: time("refresh_expires_at").notNull(),
 });
+
+export const reasoningSessions = pgTable("reasoning_sessions", {
+	taskId: uuid("task_id")
+		.primaryKey()
+		.references(() => tasks.id, { onDelete: "cascade" }),
+	backend: text("backend").$type<"codex" | "openrouter">().notNull(),
+	checkpoint: text("checkpoint"),
+});
+
+export const delegations = pgTable(
+	"delegations",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		taskId: uuid("task_id")
+			.notNull()
+			.references(() => tasks.id, { onDelete: "cascade" }),
+		attemptId: uuid("attempt_id")
+			.notNull()
+			.references(() => callAttempts.id),
+		sessionId: text("session_id").notNull(),
+		providerId: text("provider_id").notNull(),
+		offsetMs: integer("offset_ms"),
+		state: text("state").notNull(),
+		delivery: text("delivery").notNull().default("NONE"),
+		usage: jsonb("usage").$type<{
+			inputTokens: number;
+			outputTokens: number;
+			cost?: number;
+		}>(),
+		createdAt: time("created_at").notNull().defaultNow(),
+	},
+	(table) => [
+		uniqueIndex("delegations_provider_key").on(
+			table.sessionId,
+			table.providerId,
+		),
+		uniqueIndex("delegations_one_active")
+			.on(table.taskId)
+			.where(sql`${table.state} = 'RUNNING'`),
+		index("delegations_task").on(table.taskId),
+	],
+);

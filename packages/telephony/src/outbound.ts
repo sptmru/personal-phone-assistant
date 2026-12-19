@@ -7,9 +7,18 @@ export type Observation = { id: string } & (
 			startMs?: number;
 			endMs?: number;
 	  }
-	| { kind: "delegation"; delegationId: string }
+	| { kind: "delegation"; delegationId: string; offsetMs?: number }
 	| { kind: "closed"; seconds: number; reason: string }
 );
+
+export type Sideband = {
+	signal: AbortSignal;
+	append(
+		delegationId: string,
+		content: string,
+		kind?: "thinking" | "commentary",
+	): boolean;
+};
 
 export type Submission =
 	| { status: "accepted"; sessionId: string }
@@ -20,7 +29,7 @@ export interface OutboundTelephony {
 	observe(
 		sessionId: string,
 		signal: AbortSignal,
-		event: (observation: Observation) => Promise<boolean>,
+		event: (observation: Observation, sideband?: Sideband) => Promise<boolean>,
 	): Promise<void>;
 	hangup(sessionId: string): Promise<boolean>;
 }

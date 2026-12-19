@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import WebSocket, { type ClientOptions } from "ws";
 import { z } from "zod";
-import type { Observation, OutboundTelephony, Submission } from "./outbound.js";
+import type {
+	Observation,
+	OutboundTelephony,
+	Sideband,
+	Submission,
+} from "./outbound.js";
 
 type Settings = {
 	apiKey: string;
@@ -91,6 +96,7 @@ export function readObservation(
 		case "session.delegation.created": {
 			const event = z
 				.object({
+					offset_ms: z.number().int().min(0).max(2_147_483_647).optional(),
 					delegation: z.object({ id: eventId, target: z.literal("client") }),
 				})
 				.safeParse(payload);
@@ -99,6 +105,7 @@ export function readObservation(
 					id,
 					kind: "delegation",
 					delegationId: event.data.delegation.id,
+					offsetMs: event.data.offset_ms,
 				};
 			}
 		}
@@ -184,7 +191,7 @@ export class OpenAiLive implements OutboundTelephony {
 	async observe(
 		id: string,
 		signal: AbortSignal,
-		handle: (event: Observation) => Promise<boolean>,
+		handle: (event: Observation, sideband: Sideband) => Promise<boolean>,
 	) {
 		if (signal.aborted) return;
 		const socket = this.connect(
@@ -194,8 +201,38 @@ export class OpenAiLive implements OutboundTelephony {
 		let processing = Promise.resolve();
 		let pending = 0;
 		let stopped = false;
+		const delivery = new AbortController();
+		let current: string | undefined;
+		let latestOffset = -1;
+		const seen = new Set<string>();
+		const sideband: Sideband = {
+			signal: delivery.signal,
+			append(delegationId, content, kind = "commentary") {
+				if (
+					delivery.signal.aborted ||
+					signal.aborted ||
+					current !== delegationId ||
+					socket.readyState !== WebSocket.OPEN
+				)
+					return false;
+				try {
+					socket.send(
+						JSON.stringify({
+							type: `session.${kind}.append`,
+							event_id: randomUUID(),
+							delegation_id: delegationId,
+							content,
+						}),
+					);
+					return true;
+				} catch {
+					return false;
+				}
+			},
+		};
 		const stop = () => {
 			stopped = true;
+			delivery.abort();
 			socket.terminate();
 		};
 		signal.addEventListener("abort", stop, { once: true });
@@ -211,25 +248,22 @@ export class OpenAiLive implements OutboundTelephony {
 			}
 			if (!observation) return;
 			const event = observation;
+			if (event.kind === "closed" || event.kind === "failed") delivery.abort();
+			if (event.kind === "delegation") {
+				if (seen.has(event.delegationId)) return;
+				if (seen.size >= 256) return stop();
+				seen.add(event.delegationId);
+				if (event.offsetMs !== undefined) {
+					if (event.offsetMs < latestOffset) return;
+					latestOffset = event.offsetMs;
+				}
+				current = event.delegationId;
+			}
 			pending++;
 			processing = processing
 				.then(async () => {
 					if (signal.aborted || stopped) return;
-					if (
-						(await handle(event)) &&
-						event.kind === "delegation" &&
-						socket.readyState === WebSocket.OPEN
-					) {
-						socket.send(
-							JSON.stringify({
-								type: "session.commentary.append",
-								event_id: randomUUID(),
-								delegation_id: event.delegationId,
-								content:
-									"External lookup and actions are unavailable. Continue the conversation using only information already shared on this call.",
-							}),
-						);
-					}
+					await handle(event, sideband);
 				})
 				.catch(stop)
 				.finally(() => {
@@ -238,7 +272,10 @@ export class OpenAiLive implements OutboundTelephony {
 		});
 		try {
 			await new Promise<void>((resolve) =>
-				socket.once("close", () => resolve()),
+				socket.once("close", () => {
+					delivery.abort();
+					resolve();
+				}),
 			);
 			await processing;
 		} finally {

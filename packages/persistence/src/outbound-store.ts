@@ -8,10 +8,22 @@ import {
 	type Task,
 	type TaskResult,
 } from "../../task-management/src/task.js";
+import type {
+	Backend,
+	Consultation,
+	ReasoningResult,
+} from "../../reasoning/src/reasoning.js";
 import type { Observation } from "../../telephony/src/outbound.js";
 import type { Database, Transaction } from "./db.js";
 import type { TaskJob } from "./queue.js";
-import { callAttempts, inbox, operations, tasks } from "./schema.js";
+import {
+	callAttempts,
+	delegations,
+	inbox,
+	operations,
+	reasoningSessions,
+	tasks,
+} from "./schema.js";
 import { recordState } from "./task-store.js";
 
 type Operation = typeof operations.$inferSelect;
@@ -22,7 +34,12 @@ export type LiveClaim = {
 	owner: string;
 	stopAt: Date;
 };
-type NewCall = { claim: LiveClaim; number: string; objective: string };
+type NewCall = {
+	claim: LiveClaim;
+	number: string;
+	objective: string;
+	backend?: Backend;
+};
 export type LiveLimits = {
 	number: string;
 	durationSeconds: number;
@@ -71,6 +88,22 @@ async function updateTask(
 		.where(eq(tasks.id, task.id))
 		.returning();
 	await recordState(tx, updated, reason);
+}
+
+function selectedBackend(task: Task) {
+	const backend = task.request.reasoning_backend;
+	return backend === "codex" || backend === "openrouter" ? backend : undefined;
+}
+
+function mayDelegate(task: Task, op: Operation, session: string) {
+	return (
+		task.state === "RUNNING" &&
+		!task.cancellationRequested &&
+		op.state === "OPEN" &&
+		op.sessionRef === session &&
+		!!op.stopAt &&
+		op.stopAt.getTime() > Date.now() + 8_000
+	);
 }
 
 export class OutboundStore {
@@ -175,6 +208,7 @@ export class OutboundStore {
 				claim: claimOf(op, owner),
 				number: limits.number,
 				objective: task.request.objective,
+				backend: selectedBackend(task),
 			};
 		});
 	}
@@ -198,6 +232,8 @@ export class OutboundStore {
 				!task ||
 				!op ||
 				op.leaseOwner !== claim.owner ||
+				!op.leaseUntil ||
+				op.leaseUntil.getTime() <= Date.now() ||
 				!persistedTypes.some((state) => state === op.state)
 			)
 				return;
@@ -326,6 +362,158 @@ export class OutboundStore {
 		});
 	}
 
+	beginDelegation(
+		claim: LiveClaim,
+		session: string,
+		event: Extract<Observation, { kind: "delegation" }>,
+		backend: Backend,
+	) {
+		return this.locked(claim, async (tx, task, op) => {
+			if (!mayDelegate(task, op, session) || selectedBackend(task) !== backend)
+				return;
+			const [count] = await tx
+				.select({ total: sql<number>`count(*)::int` })
+				.from(delegations)
+				.where(eq(delegations.taskId, task.id));
+			if (count.total >= 4) return;
+			const [attempt] = await tx
+				.select()
+				.from(callAttempts)
+				.where(eq(callAttempts.id, claim.attemptId));
+			if (attempt.state !== "active" || attempt.observationGap) return;
+			await this.cancelDelegations(tx, task.id);
+			const [entry] = await tx
+				.insert(delegations)
+				.values({
+					taskId: task.id,
+					attemptId: claim.attemptId,
+					sessionId: session,
+					providerId: event.delegationId,
+					offsetMs: event.offsetMs,
+					state: "RUNNING",
+				})
+				.onConflictDoNothing()
+				.returning();
+			if (!entry) return;
+			const [saved] = await tx
+				.select()
+				.from(reasoningSessions)
+				.where(eq(reasoningSessions.taskId, task.id));
+			const evidence: Consultation["evidence"] = [];
+			for (const segment of (attempt.segments ?? []).slice(-120)) {
+				if (
+					segment.speaker === "unknown" ||
+					(event.offsetMs !== undefined &&
+						(segment.endMs ?? segment.startMs ?? 0) > event.offsetMs)
+				)
+					continue;
+				const last = evidence.at(-1);
+				if (
+					last?.speaker === segment.speaker &&
+					last.text.length + segment.text.length <= 1200
+				)
+					last.text += segment.text;
+				else
+					evidence.push({
+						id: segment.id,
+						speaker: segment.speaker,
+						text: segment.text,
+					});
+			}
+			return {
+				id: entry.id,
+				checkpoint: saved?.backend === backend ? saved.checkpoint : null,
+				input: {
+					taskId: task.id,
+					delegationId: event.delegationId,
+					objective: task.request.objective,
+					evidence: evidence.slice(-24).map((item) => ({
+						...item,
+						text: item.text.replace(
+							/\S*@\S*|(?:https?:\/\/|www\.)\S+/giu,
+							"[redacted]",
+						),
+					})),
+				} satisfies Consultation,
+			};
+		});
+	}
+
+	private cancelDelegations(tx: Transaction, taskId: string) {
+		return tx
+			.update(delegations)
+			.set({ state: "CANCELLED" })
+			.where(
+				and(eq(delegations.taskId, taskId), eq(delegations.state, "RUNNING")),
+			);
+	}
+
+	delegationProgress(
+		claim: LiveClaim,
+		session: string,
+		id: string,
+		send: () => void,
+	) {
+		return this.locked(claim, async (tx, task, op) => {
+			if (!mayDelegate(task, op, session)) return;
+			const [entry] = await tx
+				.select()
+				.from(delegations)
+				.where(eq(delegations.id, id));
+			if (
+				entry?.state === "RUNNING" &&
+				entry.attemptId === claim.attemptId &&
+				entry.sessionId === session
+			)
+				send();
+		});
+	}
+
+	finishDelegation(
+		claim: LiveClaim,
+		session: string,
+		id: string,
+		backend: Backend,
+		state: "COMPLETED" | "FAILED" | "TIMED_OUT" | "CANCELLED",
+		value: ReasoningResult | undefined,
+		send: () => boolean,
+	) {
+		return this.locked(claim, async (tx, task, op) => {
+			const [entry] = await tx
+				.select()
+				.from(delegations)
+				.where(eq(delegations.id, id));
+			if (
+				entry?.state !== "RUNNING" ||
+				entry.attemptId !== claim.attemptId ||
+				entry.sessionId !== session
+			)
+				return;
+			const current = mayDelegate(task, op, session) && state !== "CANCELLED";
+			if (current && value?.checkpoint) {
+				const checkpoint = value.checkpoint;
+				await tx
+					.insert(reasoningSessions)
+					.values({ taskId: task.id, backend, checkpoint })
+					.onConflictDoUpdate({
+						target: reasoningSessions.taskId,
+						set: { backend, checkpoint },
+					});
+			}
+			// Cancellation and close update the locked Task. The socket guard runs synchronously
+			// at submission and independently fences close/supersession already seen on the wire.
+			const sent = current && mayDelegate(task, op, session) && send();
+			await tx
+				.update(delegations)
+				.set({
+					state: current ? state : "CANCELLED",
+					delivery: sent ? "SUBMITTED" : "UNDELIVERABLE",
+					usage: value?.usage,
+				})
+				.where(eq(delegations.id, id));
+		});
+	}
+
 	settle(claim: LiveClaim, status: "rejected" | "uncertain" | "not-sent") {
 		return this.locked(claim, async (tx, task) => {
 			const [attempt] = await tx
@@ -344,6 +532,7 @@ export class OutboundStore {
 		attempt: CallAttempt,
 		event?: Extract<Observation, { kind: "closed" }>,
 	) {
+		await this.cancelDelegations(tx, task.id);
 		const uncertain = status === "uncertain";
 		const answered = attempt.outcome === "answered";
 		const outcome =
@@ -459,7 +648,18 @@ export class OutboundStore {
 					),
 				)
 				.returning();
-			if (op) return { claim: claimOf(op, owner), session: op.sessionRef };
+			if (op) {
+				await this.cancelDelegations(tx, candidate.taskId);
+				const [task] = await tx
+					.select()
+					.from(tasks)
+					.where(eq(tasks.id, candidate.taskId));
+				return {
+					claim: claimOf(op, owner),
+					session: op.sessionRef,
+					backend: selectedBackend(task),
+				};
+			}
 		});
 	}
 

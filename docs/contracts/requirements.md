@@ -7,6 +7,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 - [Canonical application and REST boundary](v2.md)
 - [OpenAPI](openapi.json) and [normalized Live observations](live-observations.schema.json)
 - [Phase 2 queue, contract and authorization tests](../../tests/integration/walking.test.ts)
+- [Phase 4 reasoning controls and evidence](../runbooks/reasoning-smoke.md)
 - [Phase 3 outbound integration tests](../../tests/integration/outbound.test.ts), [live smoke procedure](../runbooks/outbound-smoke.md) and [live acceptance evidence](../runbooks/outbound-smoke.md#phase-3-live-acceptance)
 
 ## Product scope
@@ -42,12 +43,12 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R27](../../docs/PRD.md) | 5 | conditional carrier REFER with actual target confirmation |
 | [R28](../../docs/PRD.md) | 2 and 6 | cross-worker global and per-task capacity |
 | [R29](../../docs/PRD.md) | 3 and 4 | voice and reasoning responsibilities and action gateway |
-| [R30](../../docs/PRD.md) | 0 and 4 | isolated live Codex, resume and OpenRouter adapter |
+| [R30](../../docs/PRD.md) | 0 and 4 | Codex App Server adapter and offline resume verified; product-runtime inference and OpenRouter pending |
 | [R31](../../docs/PRD.md) | 4 | validated plans and permitted disclosure |
-| [R32](../../docs/PRD.md) | 0 and 4 | live delegation, transcript context and correlated commentary |
-| [R33](../../docs/PRD.md) | 4 | soft and hard reasoning deadline tests |
-| [R34](../../docs/PRD.md) | 4 and 6 | checkpoint, cross-call context and safe recovery |
-| [R35](../../docs/PRD.md) | 4 and 5 | capability-filtered MCP and executor isolation |
+| [R32](../../docs/PRD.md) | 0 and 4 | loopback sideband transcript context and correlated commentary verified; live Phase 4 call pending |
+| [R33](../../docs/PRD.md) | 4 | soft progress and hard deadline wired; cancellation, close and supersession tested |
+| [R34](../../docs/PRD.md) | 4 and 6 | durable checkpoint and missing-rollout recovery wired; cross-call context pending |
+| [R35](../../docs/PRD.md) | 4 and 5 | restricted caller executor and empty MCP list verified locally; expanded scoped tools pending |
 | [R36](../../docs/PRD.md) | 5 | authenticated voice-initiated reasoning and continuation |
 | [R37](../../docs/PRD.md) | 4 and 5 | profile schema, policies and overrides |
 | [R38](../../docs/PRD.md) | 0 and 5 | language switching and EN/RU/HY quality |
@@ -82,7 +83,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R62](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | secret references, ingress and redaction |
 | [R63](../../docs/architecture/ARCHITECTURE.md) | 6 | retention, deletion and backup behavior |
 | [R64](../../docs/architecture/ARCHITECTURE.md) | 4 and 5 | caller input provenance and runtime guards |
-| [R65](../../docs/architecture/ARCHITECTURE.md) | 0, 4 and 5 | isolated model turn and real allowlist enforcement |
+| [R65](../../docs/architecture/ARCHITECTURE.md) | 0, 4 and 5 | real isolated App Server startup and empty MCP allowlist verified without inference; live runtime acceptance pending |
 | [R66](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | reserve estimated cost, reconcile usage |
 | [R67](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | migration commands and isolated backup restore |
 | [R68](../../docs/architecture/ARCHITECTURE.md) | 1 and 2 | domain context map and dependency rules |

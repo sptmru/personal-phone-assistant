@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CodexBackend } from "../../../packages/reasoning/src/codex.js";
 import type { LiveLimits } from "../../../packages/persistence/src/outbound-store.js";
 import {
 	type Config,
@@ -19,6 +20,13 @@ const settings = z.object({
 	SIP_PASSWORD: z.string().min(1),
 	OUTBOUND_LIVE_BUDGET_CENTS: z.coerce.number().int().min(1).max(500),
 	OUTBOUND_LIVE_RESERVATION_CENTS: z.coerce.number().int().min(1).max(500),
+});
+
+const codexSettings = z.object({
+	PPA_CODEX_BIN: z.string().startsWith("/"),
+	PPA_CODEX_HOME: z.string().startsWith("/"),
+	PPA_CODEX_AUTH: z.enum(["chatgpt", "api"]).default("chatgpt"),
+	PPA_CODEX_MODEL: z.string().min(1).optional(),
 });
 
 export function liveConfig(
@@ -58,5 +66,21 @@ export function liveConfig(
 		username: env.SIP_USERNAME,
 		password: env.SIP_PASSWORD,
 	});
-	return { provider, limits };
+	const backends: { codex?: CodexBackend } = {};
+	if (config.ENABLE_CODEX_REASONING) {
+		const isolated = codexSettings.safeParse(
+			Object.fromEntries(
+				Object.entries(runtime).filter(([, value]) => value !== ""),
+			),
+		);
+		if (!isolated.success)
+			throw new Error("Invalid dedicated Codex configuration");
+		backends.codex = new CodexBackend({
+			binary: isolated.data.PPA_CODEX_BIN,
+			home: isolated.data.PPA_CODEX_HOME,
+			auth: isolated.data.PPA_CODEX_AUTH,
+			model: isolated.data.PPA_CODEX_MODEL,
+		});
+	}
+	return { provider, limits, backends };
 }

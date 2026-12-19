@@ -1,0 +1,19 @@
+services:
+  worker:
+    environment:
+      PPA_CODEX_BIN: /opt/ppa/codex
+      PPA_CODEX_HOME: /var/lib/ppa-codex
+      PPA_CODEX_AUTH: ${PPA_CODEX_AUTH:-chatgpt}
+      PPA_CODEX_MODEL: ${PPA_CODEX_MODEL:-}
+    volumes:
+      - type: bind
+        source: ${PPA_CODEX_BINARY_PATH:?Set the path to the standalone Codex binary}
+        target: /opt/ppa/codex
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PPA_CODEX_PROFILE_PATH:?Set the path to the private Codex profile}
+        target: /var/lib/ppa-codex
+        bind:
+          create_host_path: false

@@ -84,9 +84,13 @@ importers:
 
   packages/persistence: {}
 
+  packages/reasoning: {}
+
   packages/shared-kernel: {}
 
   packages/task-management: {}
+
+  packages/telephony: {}
 
 packages:
 

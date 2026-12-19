@@ -7,6 +7,11 @@ import type {
 	OutboundStore,
 } from "../../../packages/persistence/src/outbound-store.js";
 import type { TaskJob } from "../../../packages/persistence/src/queue.js";
+import type {
+	Backend,
+	ReasoningBackend,
+} from "../../../packages/reasoning/src/reasoning.js";
+import { LiveDelegation } from "./live-delegation.js";
 import type { OutboundTelephony } from "../../../packages/telephony/src/outbound.js";
 
 function instructions(objective: string) {
@@ -28,6 +33,7 @@ export class LiveOutboundWorker {
 		private readonly provider: OutboundTelephony,
 		private readonly limits: LiveLimits,
 		private readonly logger: Logger,
+		private readonly backends: Partial<Record<Backend, ReasoningBackend>> = {},
 	) {}
 
 	private track(work: Promise<void>) {
@@ -46,11 +52,12 @@ export class LiveOutboundWorker {
 	private async dispatch(job: TaskJob) {
 		const prepared = await this.store.prepare(job, randomUUID(), this.limits);
 		if (!prepared) return;
-		const { claim, number, objective } = prepared;
+		const { claim, number, objective, backend } = prepared;
 		const current = await this.store.renew(claim);
 		if (!current) return;
 		if (
 			current.cancelled ||
+			(backend && !this.backends[backend]) ||
 			this.shutdown.signal.aborted ||
 			claim.stopAt.getTime() <= Date.now() + 8_000
 		) {
@@ -78,7 +85,7 @@ export class LiveOutboundWorker {
 		}
 		try {
 			if (await this.store.open(claim, submission.sessionId)) {
-				await this.monitor(claim, submission.sessionId);
+				await this.monitor(claim, submission.sessionId, backend);
 				return;
 			}
 		} catch (error) {
@@ -98,7 +105,7 @@ export class LiveOutboundWorker {
 		if (!candidate) return;
 		const adopted = await this.store.reclaim(candidate, randomUUID());
 		if (!adopted) return;
-		const { claim, session } = adopted;
+		const { claim, session, backend } = adopted;
 		void this.track(
 			(async () => {
 				if (!session) {
@@ -106,7 +113,7 @@ export class LiveOutboundWorker {
 					return;
 				}
 				await this.store.gap(claim);
-				await this.monitor(claim, session);
+				await this.monitor(claim, session, backend);
 			})(),
 		).catch(() =>
 			this.logger.error(
@@ -116,7 +123,7 @@ export class LiveOutboundWorker {
 		);
 	}
 
-	private async monitor(claim: LiveClaim, session: string) {
+	private async monitor(claim: LiveClaim, session: string, backend?: Backend) {
 		const observation = new AbortController();
 		const { signal } = observation;
 		const terminalEvent = new AbortController();
@@ -128,7 +135,17 @@ export class LiveOutboundWorker {
 			call_id: claim.attemptId,
 			voice_session_id: session,
 		});
+		const delegation = new LiveDelegation(
+			this.store,
+			claim,
+			session,
+			backend,
+			backend && this.backends[backend],
+			signal,
+			log,
+		);
 		const hangup = () => {
+			delegation.cancel();
 			if (signal.aborted || ending) return;
 			ending = (async () => {
 				const ack = await this.provider.hangup(session);
@@ -163,25 +180,31 @@ export class LiveOutboundWorker {
 		refresh();
 		try {
 			for (let attach = 0; attach < 2 && !signal.aborted; attach++) {
-				await this.provider.observe(session, signal, async (event) => {
-					const current = await this.store.event(claim, session, event);
-					if (current === "closed") {
-						if (event.kind === "closed") {
-							log.info(
-								{ usage_seconds: event.seconds, close_reason: event.reason },
-								"Live finalization observed",
-							);
+				await this.provider.observe(
+					session,
+					signal,
+					async (event, sideband) => {
+						const current = await this.store.event(claim, session, event);
+						if (current === "closed") {
+							if (event.kind === "closed") {
+								log.info(
+									{ usage_seconds: event.seconds, close_reason: event.reason },
+									"Live finalization observed",
+								);
+							}
+							terminalEvent.abort();
+							observation.abort();
 						}
-						terminalEvent.abort();
-						observation.abort();
-					}
-					if (event.kind === "failed") hangup();
-					return (
-						current === "accepted" &&
-						!ending &&
-						Date.now() < claim.stopAt.getTime()
-					);
-				});
+						if (event.kind === "failed") hangup();
+						const allowed =
+							current === "accepted" &&
+							!ending &&
+							Date.now() < claim.stopAt.getTime();
+						if (allowed && event.kind === "delegation" && sideband)
+							delegation.handle(event, sideband);
+						return allowed;
+					},
+				);
 				if (!signal.aborted) {
 					await this.store.gap(claim);
 					await delay(150, undefined, { signal }).catch(() => undefined);
@@ -207,5 +230,8 @@ export class LiveOutboundWorker {
 	async stop() {
 		this.shutdown.abort();
 		await Promise.allSettled(this.active);
+		await Promise.allSettled(
+			Object.values(this.backends).map((backend) => backend.close?.()),
+		);
 	}
 }

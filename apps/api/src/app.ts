@@ -48,6 +48,7 @@ export async function buildApi(db: Database, config: Config) {
 		enabled: config.APP_MODE !== "disabled" && config.ENABLE_OUTBOUND,
 		mode: config.APP_MODE === "live-test" ? "live-test" : "local-test",
 		allowedNumbers: config.OUTBOUND_ALLOWED_NUMBERS,
+		reasoningBackends: config.ENABLE_CODEX_REASONING ? ["codex"] : [],
 	});
 	const owner =
 		config.MCP_PUBLIC_URL && config.MCP_OAUTH_APPROVAL_HASH

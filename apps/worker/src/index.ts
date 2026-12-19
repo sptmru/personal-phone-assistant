@@ -11,6 +11,7 @@ const logger = pino({ level: config.LOG_LEVEL });
 const database = connect(config.DATABASE_URL);
 try {
 	const live = liveConfig(config);
+	await live?.backends.codex?.checkReady();
 	const worker = await startQueueWorker(
 		config.DATABASE_URL,
 		database.db,
@@ -22,6 +23,7 @@ try {
 				live.provider,
 				live.limits,
 				logger,
+				live.backends,
 			),
 	);
 	let stopping = false;

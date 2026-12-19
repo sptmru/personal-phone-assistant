@@ -30,3 +30,5 @@ Read the returned task ID through `GET /v2/tasks/{taskId}` or the legacy MCP too
 Run `docker compose -p ppa-v2-check down -v` to remove this disposable project and its database. For development, run `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint` and `pnpm test` with Node 22.24 or newer in the supported range and Docker available for Testcontainers.
 
 The [outbound SIP smoke runbook](docs/runbooks/outbound-smoke.md) covers the dedicated live-test configuration, MCP evidence and uncertain-call reconciliation.
+
+The optional outbound Codex backend uses a dedicated App Server profile. See [Phase 4 reasoning](docs/runbooks/reasoning-smoke.md) for setup and acceptance evidence.
