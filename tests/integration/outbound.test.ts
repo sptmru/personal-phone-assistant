@@ -943,11 +943,23 @@ test.each(["two-calls", "budget", "unknown"] as const)(
 					expect.arrayContaining([
 						expect.objectContaining({
 							sessionId: "first-sip",
-							usage: { inputTokens: 10, outputTokens: 5, cost: 0.001 },
+							usage: {
+								inputTokens: 10,
+								outputTokens: 5,
+								cost: 0.001,
+								requests: 1,
+								historyToolCalls: 0,
+							},
 						}),
 						expect.objectContaining({
 							sessionId: "second-sip",
-							usage: { inputTokens: 20, outputTokens: 10, cost: 0.002 },
+							usage: {
+								inputTokens: 20,
+								outputTokens: 10,
+								cost: 0.002,
+								requests: 2,
+								historyToolCalls: 1,
+							},
 						}),
 					]),
 				);

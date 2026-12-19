@@ -22,7 +22,13 @@ export type ReasoningResult = {
 	content?: string;
 	evidenceId?: string;
 	checkpoint?: string;
-	usage?: { inputTokens: number; outputTokens: number; cost?: number };
+	usage?: {
+		inputTokens: number;
+		outputTokens: number;
+		cost?: number;
+		requests?: number;
+		historyToolCalls?: number;
+	};
 };
 
 export interface ReasoningBackend {

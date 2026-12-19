@@ -13,6 +13,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
+import type { ReasoningResult } from "../../reasoning/src/reasoning.js";
 import type { Scope } from "../../shared-kernel/src/errors.js";
 import type {
 	CallAttempt,
@@ -222,11 +223,7 @@ export const delegations = pgTable(
 		state: text("state").notNull(),
 		delivery: text("delivery").notNull().default("NONE"),
 		evidenceSegmentId: uuid("evidence_segment_id"),
-		usage: jsonb("usage").$type<{
-			inputTokens: number;
-			outputTokens: number;
-			cost?: number;
-		}>(),
+		usage: jsonb("usage").$type<NonNullable<ReasoningResult["usage"]>>(),
 		createdAt: time("created_at").notNull().defaultNow(),
 	},
 	(table) => [

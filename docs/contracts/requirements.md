@@ -18,12 +18,12 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R01](../../docs/PRD.md) | 0 and 3 | Live SIP, observed voice, paid outbound slice |
 | [R02](../../docs/PRD.md) | 0 and 5 | secure Twilio termination and origination, DID routing |
 | [R03](../../docs/PRD.md) | 3 and 4 | native, Codex and OpenRouter mode selection |
-| [R04](../../docs/PRD.md) | 4 | resume reasoning context across calls in one Task |
+| [R04](../../docs/PRD.md) | 4 | real OpenRouter task retained the verified checkpoint between two calls; real Codex thread resume verified |
 | [R05](../../docs/PRD.md) | 1 and 2 | legacy wire fixture and compatibility tests |
 | [R06](../../docs/PRD.md) | 2 and 7 | TypeScript stack, Compose, MCP, REST and HTTPS ingress |
 | [R07](../../docs/PRD.md) | 0 | owner-approved live feasibility and evidence |
 | [R08](../../docs/PRD.md) | 2 | separate Task and Call aggregates |
-| [R09](../../docs/PRD.md) | 4 | multi-contact plan within granted scope |
+| [R09](../../docs/PRD.md) | 4 | two ordered authorized calls in one live task; distinct approved contacts tested locally |
 | [R10](../../docs/PRD.md) | 2 and 6 | state transitions, cancellation and terminal invariants |
 | [R11](../../docs/PRD.md) | 3 | task objective outcome independent of answered call |
 | [R12](../../docs/PRD.md) | 2 | persisted async task and worker restart |
@@ -44,11 +44,11 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R27](../../docs/PRD.md) | 5 | conditional carrier REFER with actual target confirmation |
 | [R28](../../docs/PRD.md) | 2 and 6 | cross-worker global and per-task capacity |
 | [R29](../../docs/PRD.md) | 3 and 4 | voice and reasoning responsibilities and action gateway |
-| [R30](../../docs/PRD.md) | 0 and 4 | live Codex inference and resume verified; real OpenRouter tool exchange verified separately, corrected handset path pending |
+| [R30](../../docs/PRD.md) | 0 and 4 | live Codex and OpenRouter inference verified; real Codex resume and real OpenRouter tool exchange verified separately |
 | [R31](../../docs/PRD.md) | 4 | validated plans and permitted disclosure |
-| [R32](../../docs/PRD.md) | 0 and 4 | correlated commentary verified locally and in live Codex SIP; corrected OpenRouter handset acceptance pending |
+| [R32](../../docs/PRD.md) | 0 and 4 | correlated commentary verified locally and heard on the handset for Codex and OpenRouter |
 | [R33](../../docs/PRD.md) | 4 | soft progress, hard deadline, cancellation, close and supersession tested |
-| [R34](../../docs/PRD.md) | 4 and 6 | durable checkpoints, missing-rollout recovery and cross-call context verified offline |
+| [R34](../../docs/PRD.md) | 4 and 6 | live cross-call checkpoint verified for OpenRouter; missing Codex rollout recovery tested locally |
 | [R35](../../docs/PRD.md) | 4 and 5 | restricted caller executor and empty MCP list verified locally; expanded scoped tools pending |
 | [R36](../../docs/PRD.md) | 5 | authenticated voice-initiated reasoning and continuation |
 | [R37](../../docs/PRD.md) | 4 and 5 | profile schema, policies and overrides |

@@ -115,9 +115,14 @@ export class OpenRouterBackend implements ReasoningBackend {
 				),
 			},
 		];
-		const usage: NonNullable<ReasoningResult["usage"]> = {
+		const usage: NonNullable<ReasoningResult["usage"]> & {
+			requests: number;
+			historyToolCalls: number;
+		} = {
 			inputTokens: 0,
 			outputTokens: 0,
+			requests: 0,
+			historyToolCalls: 0,
 		};
 		let totalCost = 0;
 		let costKnown = true;
@@ -128,6 +133,7 @@ export class OpenRouterBackend implements ReasoningBackend {
 				throw new Error(
 					"OpenRouter context exceeds the configured request bound",
 				);
+			usage.requests++;
 			const response = await this.fetcher(this.url, {
 				method: "POST",
 				headers: {
@@ -196,6 +202,7 @@ export class OpenRouterBackend implements ReasoningBackend {
 				!validToolArguments(requested.function.arguments)
 			)
 				return { usage };
+			usage.historyToolCalls++;
 			messages.push(message, {
 				role: "tool",
 				tool_call_id: requested.id,

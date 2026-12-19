@@ -39,4 +39,10 @@ The loopback suite verifies two calls in one task, evidence and usage continuity
 
 OpenRouter reported $0.000674 total usage on the dedicated key after the approved diagnostic run and the live task. All three SIP attempts used $0.50 application reservations. Carrier billing was not reconciled.
 
-The corrected OpenRouter adapter still needs handset acceptance for both calls of one task. The live attempt, restored MCP history and isolated rollback rehearsal do not close the Phase 5–7 production gates. [OpenRouter model endpoint metadata](https://openrouter.ai/docs/api/api-reference/endpoints/list-endpoints) · [OpenRouter key limits](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key)
+## Corrected two-call OpenRouter acceptance on 2026-12-19
+
+The owner separately approved two sequential calls through the same Twilio test trunk and destination, up to 60 seconds each, with a combined $1.00 application reservation. The isolated v2 stack accepted one task over MCP and submitted two call attempts. Both reached the handset and ended normally. OpenAI reported 31 and 36 seconds of audio, respectively, with no observation gaps. MCP returned both sides of both conversations and a finished task with the objective outcome `inconclusive` by design.
+
+The worker completed one verified, submitted delegation per call. The owner heard Thursday morning on the first call and Saturday morning on the second. The second consultation carried forward the verified selection from the first using the same task's saved checkpoint. Each call made one OpenRouter request. Neither requested the optional history tool during the phone conversation. Actual history-tool handling was verified in the separately authorized two-request exchange above. The two calls consumed 1,111 input tokens and 104 output tokens and cost $0.0006108 on OpenRouter. The provider reported $0.0012848 cumulative key usage against the $0.20 cap. Carrier billing remains unreconciled.
+
+The outbound reasoning and multi-call live gate passed. Contact discovery, broader tool profiles, the production cutover and the Phase 5–7 gates remain open. [OpenRouter model endpoint metadata](https://openrouter.ai/docs/api/api-reference/endpoints/list-endpoints) · [OpenRouter key limits](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key)

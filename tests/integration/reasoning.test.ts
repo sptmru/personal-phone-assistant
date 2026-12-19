@@ -185,7 +185,13 @@ test("OpenRouter receives one scoped tool reply and preserves its reasoning enve
 	expect(result).toMatchObject({
 		content: expect.stringContaining("Thursday is open."),
 		checkpoint: "Thursday is open.",
-		usage: { inputTokens: 20, outputTokens: 10, cost: 0.002 },
+		usage: {
+			inputTokens: 20,
+			outputTokens: 10,
+			cost: 0.002,
+			requests: 2,
+			historyToolCalls: 1,
+		},
 	});
 	expect(calls).toHaveLength(2);
 	expect(calls[0]).toMatchObject({
@@ -270,7 +276,12 @@ test("OpenRouter rejects unscoped tools or arguments without another request", a
 			AbortSignal.timeout(3000),
 		);
 		expect(result.content).toBeUndefined();
-		expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 5 });
+		expect(result.usage).toEqual({
+			inputTokens: 10,
+			outputTokens: 5,
+			requests: 1,
+			historyToolCalls: 0,
+		});
 		expect(hits).toBe(1);
 	}
 });

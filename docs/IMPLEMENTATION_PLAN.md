@@ -58,6 +58,8 @@ No full product implementation before successful live feasibility of the core pa
 
 **Gate:** a real complex question is delegated during a call; model continues speaking/listening; result audible and verified; multi-call and both backends demonstrably work; permissions enforced outside prompts.
 
+**Outbound acceptance passed on 2026-12-19.** The owner heard verified results from Codex and from two sequential OpenRouter calls in one task. The latter preserved the task-level checkpoint across calls. Scoped OpenRouter tool handling was independently verified against the real provider. [Evidence and remaining scope](runbooks/reasoning-smoke.md#corrected-two-call-openrouter-acceptance-on-2026-12-19)
+
 ## Phase 5 — Inbound and owner interface (R18–R21, R27, R36–R39, R51)
 
 - Signed webhook/inbox, single accept/reject owner, route by DID/trunk, capacity admission, assistant/task/owner/reject modes, callback correlation with ambiguity resolution.
@@ -105,9 +107,9 @@ CI runs lint/typecheck/unit/contract/integration/E2E with mocked paid services o
 - [ ] Real outbound Twilio secure SIP call with GPT-Live-1.2, distinct initialization/answer/end.
 - [ ] Real inbound SIP call with signature verification and DID routing.
 - [ ] Transcript and structured result retrievable, provenance/partial findings/unknowns preserved.
-- [ ] Complex question delegated to actual Codex during live conversation, verified result returned.
-- [ ] Task with actual OpenRouter backend and tool handling.
-- [ ] Multiple calls within one objective, context intact, limits enforced.
+- [x] Complex question delegated to actual Codex during a live conversation with a verified result. [Codex evidence](runbooks/reasoning-smoke.md#phone-and-provider-acceptance-on-2026-12-19)
+- [x] Task with actual OpenRouter backend and independently verified real-provider tool handling. [OpenRouter evidence](runbooks/reasoning-smoke.md#corrected-two-call-openrouter-acceptance-on-2026-12-19)
+- [x] Multiple calls were verified within one objective, with preserved context and enforced limits. [Multi-call evidence](runbooks/reasoning-smoke.md#corrected-two-call-openrouter-acceptance-on-2026-12-19)
 - [ ] DTMF IVR navigation with controlled endpoint, loop limit.
 - [ ] Voicemail and no-answer handled (simulation + approved real proof where feasible).
 - [ ] Secretary processes inbound message, no unapproved disclosure.
