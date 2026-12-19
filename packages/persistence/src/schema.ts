@@ -163,6 +163,7 @@ export const workers = pgTable("worker_readiness", {
 	id: uuid("id").primaryKey(),
 	mode: text("mode").$type<ExecutionMode>().notNull().default("local-test"),
 	inbound: boolean("inbound").notNull().default(false),
+	inboundOwner: boolean("inbound_owner").notNull().default(false),
 	heartbeatAt: time("heartbeat_at").notNull(),
 });
 
@@ -258,6 +259,7 @@ export const inboundCalls = pgTable("inbound_calls", {
 	activeSlot: integer("active_slot").unique(),
 	stopAt: time("stop_at"),
 	observingSince: time("observing_since"),
+	ownerVerifiedAt: time("owner_verified_at"),
 	segments: jsonb("segments").$type<CallAttempt["segments"]>(),
 	taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
 	createdAt: time("created_at").notNull().defaultNow(),

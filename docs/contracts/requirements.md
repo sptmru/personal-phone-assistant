@@ -34,7 +34,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R16](../../docs/PRD.md) | 3 and 6 | audit and redacted timestamped transcripts |
 | [R17](../../docs/PRD.md) | 3 and 4 | explicit E.164 or approved contact discovery |
 | [R18](../../docs/PRD.md) | 0 and 5 | signed admission tested across concurrent deliveries in [inbound integration](../../tests/integration/inbound.test.ts); application live smoke pending |
-| [R19](../../docs/PRD.md) | 0 and 5 | dummy keypad evidence and real PIN isolation gate |
+| [R19](../../docs/PRD.md) | 0 and 5 | acknowledged mute, session PIN, denial and durable owner task verified with [fixtures](../../tests/integration/inbound.test.ts); full live PIN isolation pending |
 | [R20](../../docs/PRD.md) | 5 | message with evidence, fixture sideband and private delegation denial in [inbound integration](../../tests/integration/inbound.test.ts); live pending |
 | [R21](../../docs/PRD.md) | 5 | verified outbound destination, explicit reference, and ambiguity fallback in [inbound integration](../../tests/integration/inbound.test.ts); live recognition pending |
 | [R22](../../docs/PRD.md) | 0 and 3 | live DTMF evidence and bounded IVR logic |
@@ -51,7 +51,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R33](../../docs/PRD.md) | 4 | soft progress, hard deadline, cancellation, close and supersession tested |
 | [R34](../../docs/PRD.md) | 4 and 6 | live cross-call checkpoint verified for OpenRouter; missing Codex rollout recovery tested locally |
 | [R35](../../docs/PRD.md) | 4 and 5 | restricted caller executor and empty MCP list verified locally; expanded scoped tools pending |
-| [R36](../../docs/PRD.md) | 5 | authenticated voice-initiated reasoning and continuation |
+| [R36](../../docs/PRD.md) | 5 | protected owner task survives hangup and returns a fixture Codex result through REST; live pending |
 | [R37](../../docs/PRD.md) | 4 and 5 | profile schema, policies and overrides |
 | [R38](../../docs/PRD.md) | 0 and 5 | language switching and EN/RU/HY quality |
 | [R39](../../docs/PRD.md) | 4 | scoped external knowledge access |

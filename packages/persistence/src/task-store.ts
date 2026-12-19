@@ -303,3 +303,118 @@ export async function publishInboundMessage(
 	}
 	return taskId;
 }
+
+export async function scheduleOwnerReasoning(
+	tx: Transaction,
+	sessionId: string,
+	objective: string,
+) {
+	const now = new Date();
+	const [task] = await tx
+		.insert(tasks)
+		.values({
+			actorId: "inbound-owner",
+			idempotencyKey: `reason:${sessionId}`,
+			mode: "live-test",
+			request: {
+				objective,
+				profile: "owner_interface",
+				reasoning_backend: "codex",
+				fields: {},
+			},
+			state: "QUEUED",
+			notBefore: now,
+			deadline: new Date(now.getTime() + 300_000),
+		})
+		.onConflictDoNothing()
+		.returning();
+	if (!task) return;
+	await recordState(tx, task, "AUTHENTICATED_OWNER_REQUEST");
+	await tx
+		.insert(outbox)
+		.values({
+			taskId: task.id,
+			operationKey: `task:${task.id}:owner-reasoning`,
+			type: "OWNER_REASONING",
+			startAfter: now,
+		});
+	return task.id;
+}
+
+export class OwnerReasoningTasks {
+	constructor(private readonly db: Database) {}
+
+	claim(id: string) {
+		return this.db.transaction(async (tx) => {
+			const [task] = await tx
+				.select()
+				.from(tasks)
+				.where(eq(tasks.id, id))
+				.for("update");
+			if (task?.actorId !== "inbound-owner" || terminal(task.state)) return;
+			const expired = task.deadline <= new Date();
+			if (expired || task.state === "RUNNING") {
+				const [updated] = await tx
+					.update(tasks)
+					.set({
+						state: "FAILED",
+						revision: task.revision + 1,
+						result: result(
+							"UNKNOWN",
+							expired
+								? "The owner request expired."
+								: "The prior reasoning turn outcome is unknown.",
+						),
+					})
+					.where(eq(tasks.id, id))
+					.returning();
+				await recordState(
+					tx,
+					updated,
+					expired ? "DEADLINE_EXPIRED" : "OWNER_REASONING_INTERRUPTED",
+				);
+				return;
+			}
+			if (task.state !== "QUEUED") return;
+			const [updated] = await tx
+				.update(tasks)
+				.set({ state: "RUNNING", revision: task.revision + 1 })
+				.where(eq(tasks.id, id))
+				.returning();
+			await recordState(tx, updated, "OWNER_REASONING_STARTED");
+			return updated;
+		});
+	}
+
+	async finish(id: string, answer?: string) {
+		await this.db.transaction(async (tx) => {
+			const [updated] = await tx
+				.update(tasks)
+				.set({
+					state: answer ? "COMPLETED" : "FAILED",
+					revision: sql`${tasks.revision} + 1`,
+					result: answer
+						? result("SUCCESS", answer)
+						: result(
+								"UNKNOWN",
+								"The isolated reasoning request did not return an answer.",
+							),
+				})
+				.where(
+					and(
+						eq(tasks.id, id),
+						eq(tasks.actorId, "inbound-owner"),
+						eq(tasks.state, "RUNNING"),
+						eq(tasks.cancellationRequested, false),
+					),
+				)
+				.returning();
+			if (updated)
+				await recordState(
+					tx,
+					updated,
+					answer ? "OWNER_REASONING_COMPLETED" : "OWNER_REASONING_UNAVAILABLE",
+				);
+		});
+	}
+}

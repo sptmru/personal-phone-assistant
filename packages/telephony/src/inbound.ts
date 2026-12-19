@@ -86,6 +86,7 @@ export function inboundDecision(
 	call: IncomingCall,
 	routes: readonly InboundRoute[],
 	allowedCallers: readonly string[],
+	ownerCallers: readonly string[] = [],
 ): InboundDecision {
 	const route = routes.find(({ did }) => did === call.did);
 	if (!route) return { action: "reject", status: 404, reason: "UNKNOWN_DID" };
@@ -94,7 +95,11 @@ export function inboundDecision(
 	if (!call.caller || !allowedCallers.includes(call.caller)) {
 		return { action: "reject", status: 603, reason: "CALLER_NOT_ALLOWED" };
 	}
-	if (route.mode === "owner")
-		return { action: "reject", status: 480, reason: "MODE_UNAVAILABLE" };
+	if (route.mode === "owner" && !ownerCallers.includes(call.caller))
+		return {
+			action: "reject",
+			status: 603,
+			reason: "OWNER_CALLER_NOT_ALLOWED",
+		};
 	return { action: "accept", route };
 }

@@ -1,3 +1,5 @@
+import { startQueueWorker } from "../../packages/persistence/src/queue.js";
+import { OwnerReasoningTasks } from "../../packages/persistence/src/task-store.js";
 import { once } from "node:events";
 import assert from "node:assert/strict";
 import pino from "pino";
@@ -114,8 +116,9 @@ function config(enabled = true, mode = "assistant") {
 		ENABLE_INBOUND: String(enabled),
 		INBOUND_ALLOWED_CALLERS: JSON.stringify([caller]),
 		INBOUND_ROUTES: JSON.stringify([{ did, trunk: "fixture-twilio", mode }]),
+		INBOUND_OWNER_CALLERS: mode === "owner" ? JSON.stringify([caller]) : "[]",
 		INBOUND_TEST_WINDOW: "fixture-window",
-		OPENAI_API_KEY: "fixture-only",
+		OPENAI_INBOUND_API_KEY: "fixture-only",
 		OPENAI_WEBHOOK_SECRET: `whsec_${secret.toString("base64")}`,
 	});
 }
@@ -402,31 +405,27 @@ test("secretary captures one message with evidence and resolves no private deleg
 });
 
 async function callbackTask(id: string, number = caller, ended = false) {
-	await database.db
-		.insert(tasks)
-		.values({
-			id,
-			actorId: "fixture",
-			idempotencyKey: id,
-			mode: "live-test",
-			state: ended ? "COMPLETED" : "WAITING_RETRY",
-			request: {
-				objective: "Private objective",
-				contacts: [{ phone: number }],
-				fields: {},
-			},
-			notBefore: new Date(),
-			deadline: new Date(Date.now() + 60_000),
-		});
-	await database.db
-		.insert(operations)
-		.values({
-			key: `task:${id}:outbound-create`,
-			taskId: id,
-			type: "OUTBOUND_CREATE",
-			state: "RESOLVED",
-			sessionRef: "outgoing_fixture",
-		});
+	await database.db.insert(tasks).values({
+		id,
+		actorId: "fixture",
+		idempotencyKey: id,
+		mode: "live-test",
+		state: ended ? "COMPLETED" : "WAITING_RETRY",
+		request: {
+			objective: "Private objective",
+			contacts: [{ phone: number }],
+			fields: {},
+		},
+		notBefore: new Date(),
+		deadline: new Date(Date.now() + 60_000),
+	});
+	await database.db.insert(operations).values({
+		key: `task:${id}:outbound-create`,
+		taskId: id,
+		type: "OUTBOUND_CREATE",
+		state: "RESOLVED",
+		sessionRef: "outgoing_fixture",
+	});
 }
 
 test("callback with the same recent destination and one explicit reference attaches without changing the existing task", async () => {
@@ -461,3 +460,200 @@ test("callback with the same reference on two eligible tasks becomes a separate 
 		.where(eq(tasks.id, captured ?? ""));
 	expect(task.actorId).toBe("inbound-secretary");
 });
+
+async function ownerConversation(
+	probe: "valid" | "invalid" | "isolation-fault" | "verify-only",
+) {
+	const session = `live_owner_${probe}`;
+	const fixturePin = "519386";
+	const objective = "Explain why the sky appears blue.";
+	const socket = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+	await once(socket, "listening");
+	const address = socket.address();
+	assert(address && typeof address !== "string");
+	const commands: Array<Record<string, string>> = [];
+	const logs: string[] = [];
+	const logger = pino(
+		{ level: "debug" },
+		{
+			write: (line) => {
+				logs.push(line);
+			},
+		},
+	);
+	const answerOwnerQuestion = vi.fn(
+		async () => "Blue light scatters more strongly than red light.",
+	);
+	const backend = { answerOwnerQuestion, close: async () => undefined };
+	let finishAnswer: (() => void) | undefined;
+	if (probe === "valid")
+		answerOwnerQuestion.mockImplementation(async () => {
+			await new Promise<void>((resolve) => {
+				finishAnswer = resolve;
+			});
+			return "Blue light scatters more strongly than red light.";
+		});
+	socket.on("connection", (peer) => {
+		const event = (type: string, event_id: string, data = {}) =>
+			peer.send(JSON.stringify({ type, event_id, ...data }));
+		const digits = (value: string, prefix: string) => {
+			for (const [index, digit] of [...value].entries())
+				event("transport.dtmf.received", `${prefix}_${index}`, {
+					event: digit,
+				});
+		};
+		peer.on("message", (value) => {
+			const command = JSON.parse(value.toString());
+			commands.push(command);
+			const response = { client_event_id: command.event_id };
+			if (command.type === "session.input_audio.mute") {
+				event("session.input_audio.muted", "bad_ack", {
+					client_event_id: "old-command",
+				});
+				digits(`${fixturePin}#`, "early");
+				event("session.input_transcript.delta", "early_spoken", {
+					delta: fixturePin,
+				});
+				event("session.delegation.created", "early_delegate", {
+					delegation: { id: "old_delegation", target: "client" },
+				});
+				event("session.input_audio.muted", "muted", response);
+			} else if (command.type === "session.output_audio.fixture.play") {
+				event("session.output_audio.fixture.played", "prompt_played", response);
+				if (probe === "isolation-fault")
+					event("session.input_transcript.delta", "bad_isolation", {
+						delta: fixturePin,
+					});
+				digits(probe === "invalid" ? "000000#" : `${fixturePin}#`, "confirmed");
+			} else if (command.type === "session.input_audio.unmute") {
+				event("session.input_transcript.delta", "pre_unmute_spoken", {
+					delta: fixturePin,
+				});
+				event("session.input_audio.unmuted", "unmuted", response);
+			} else if (command.type === "session.instructions.append") {
+				event("session.input_transcript.delta", "owner_request", {
+					delta: objective,
+				});
+				event("session.delegation.created", "owner_delegate", {
+					delegation: { id: "owner_del", target: "client" },
+				});
+			} else if (command.type === "session.commentary.append") {
+				event("session.closed", "remote_hangup", {
+					session: { id: session },
+					reason: "remote_hangup",
+					usage: { seconds: 4 },
+				});
+			}
+		});
+	});
+	const send = provider();
+	const worker = new LiveInboundWorker(
+		new InboundStore(database.db),
+		new LiveCallControl(
+			{ apiKey: "fixture-only" },
+			send,
+			() => new WebSocket(`ws://127.0.0.1:${address.port}`),
+		),
+		true,
+		logger,
+		{ pin: Buffer.from(fixturePin), prompt: "AAAAAA==" },
+		probe === "verify-only"
+			? undefined
+			: { tasks: new OwnerReasoningTasks(database.db), backend },
+	);
+	const queue = await startQueueWorker(
+		pg.getConnectionUri(),
+		database.db,
+		logger,
+		false,
+		undefined,
+		worker,
+	);
+	const api = await buildApi(database.db, config(true, "owner"), send);
+	try {
+		const resp = await api.inject(signed(fixture(session, "evt_owner")));
+		expect(resp.statusCode).toBe(204);
+		expect(send.mock.calls[0][0]).toBe(
+			`https://api.openai.com/v1/live/sessions/${session}/accept`,
+		);
+		const call = async () =>
+			(
+				await database.db
+					.select()
+					.from(inboundCalls)
+					.where(eq(inboundCalls.sessionId, session))
+			)[0];
+		await expect
+			.poll(async () => (await call())?.state, { timeout: 5000 })
+			.toBe("CLOSED");
+		const final = await call();
+		expect(final.ownerVerifiedAt !== null).toBe(
+			probe === "valid" || probe === "verify-only",
+		);
+		if (probe === "valid") {
+			expect(final.taskId).toBeTruthy();
+			await expect
+				.poll(() => answerOwnerQuestion.mock.calls.length, { timeout: 5000 })
+				.toBe(1);
+			finishAnswer?.();
+			const get = () =>
+				api.inject({
+					url: `/v2/tasks/${final.taskId}/result`,
+					headers: { Authorization: `Bearer ${auth}` },
+				});
+			await expect
+				.poll(async () => (await get()).json()?.summary, { timeout: 5000 })
+				.toBe("Blue light scatters more strongly than red light.");
+			expect(answerOwnerQuestion).toHaveBeenCalledWith(
+				final.taskId,
+				objective,
+				expect.any(AbortSignal),
+			);
+			expect(commands.map(({ type }) => type)).toEqual([
+				"session.input_audio.mute",
+				"session.output_audio.fixture.play",
+				"session.input_audio.unmute",
+				"session.instructions.append",
+				"session.commentary.append",
+			]);
+		} else {
+			expect(final.taskId).toBeNull();
+			expect(answerOwnerQuestion).not.toHaveBeenCalled();
+			expect(commands.map(({ type }) => type)).toEqual([
+				"session.input_audio.mute",
+				"session.output_audio.fixture.play",
+			]);
+		}
+		const persistent = [
+			await database.db.select().from(inboundCalls),
+			await database.db.select().from(inbox),
+			await database.db.select().from(tasks),
+			await database.db.select().from(callAttempts),
+		];
+		expect(
+			JSON.stringify({
+				persistent,
+				commands,
+				requests: send.mock.calls,
+				reasoning: answerOwnerQuestion.mock.calls,
+				logs,
+			}),
+		).not.toContain(fixturePin);
+		expect(JSON.stringify(persistent)).not.toContain("early_spoken");
+	} finally {
+		finishAnswer?.();
+		await queue.stop();
+		await api.close();
+		for (const peer of socket.clients) peer.terminate();
+		await new Promise<void>((resolve) => socket.close(() => resolve()));
+	}
+}
+
+test("owner requires the correlated mute and unmute before creating a reasoning task which survives hangup", () =>
+	ownerConversation("valid"));
+test("spoofed caller ID with a wrong PIN earns no owner capability", () =>
+	ownerConversation("invalid"));
+test("a transcript during acknowledged keypad capture aborts the owner session", () =>
+	ownerConversation("isolation-fault"));
+test("verification-only owner route closes after a valid dummy PIN without opening a reasoning task", () =>
+	ownerConversation("verify-only"));

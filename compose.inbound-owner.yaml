@@ -1,0 +1,19 @@
+services:
+  worker:
+    environment:
+      INBOUND_OWNER_PIN_FILE: /run/ppa-owner/pin
+      INBOUND_OWNER_PROMPT_FILE: /run/ppa-owner/prompt.pcm
+      ENABLE_OWNER_REASONING: ${ENABLE_OWNER_REASONING:-false}
+    volumes:
+      - type: bind
+        source: ${PPA_OWNER_PIN_PATH:?Set the path to the private owner PIN file}
+        target: /run/ppa-owner/pin
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PPA_OWNER_PROMPT_PATH:?Set the path to the owner keypad prompt PCM file}
+        target: /run/ppa-owner/prompt.pcm
+        read_only: true
+        bind:
+          create_host_path: false

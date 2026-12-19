@@ -44,6 +44,22 @@ const openRouterSettings = z.object({
 	OPENROUTER_MAX_COMPLETION_PRICE: z.coerce.number().min(0).max(1000),
 });
 
+export function isolatedCodex(runtime: NodeJS.ProcessEnv = process.env) {
+	const isolated = codexSettings.safeParse(
+		Object.fromEntries(
+			Object.entries(runtime).filter(([, value]) => value !== ""),
+		),
+	);
+	if (!isolated.success)
+		throw new Error("Invalid dedicated Codex configuration");
+	return new CodexBackend({
+		binary: isolated.data.PPA_CODEX_BIN,
+		home: isolated.data.PPA_CODEX_HOME,
+		auth: isolated.data.PPA_CODEX_AUTH,
+		model: isolated.data.PPA_CODEX_MODEL,
+	});
+}
+
 export function liveConfig(
 	config: Config,
 	runtime: NodeJS.ProcessEnv = process.env,
@@ -83,21 +99,7 @@ export function liveConfig(
 		password: env.SIP_PASSWORD,
 	});
 	const backends: { codex?: CodexBackend; openrouter?: OpenRouterBackend } = {};
-	if (config.ENABLE_CODEX_REASONING) {
-		const isolated = codexSettings.safeParse(
-			Object.fromEntries(
-				Object.entries(runtime).filter(([, value]) => value !== ""),
-			),
-		);
-		if (!isolated.success)
-			throw new Error("Invalid dedicated Codex configuration");
-		backends.codex = new CodexBackend({
-			binary: isolated.data.PPA_CODEX_BIN,
-			home: isolated.data.PPA_CODEX_HOME,
-			auth: isolated.data.PPA_CODEX_AUTH,
-			model: isolated.data.PPA_CODEX_MODEL,
-		});
-	}
+	if (config.ENABLE_CODEX_REASONING) backends.codex = isolatedCodex(runtime);
 	if (config.ENABLE_OPENROUTER_REASONING) {
 		const router = openRouterSettings.safeParse(
 			Object.fromEntries(

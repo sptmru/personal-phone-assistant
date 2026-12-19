@@ -244,6 +244,53 @@ export class CodexBackend implements ReasoningBackend {
 		checkpoint: string | null,
 		signal: AbortSignal,
 	) {
+		const turn = await this.runTurn(
+			input.taskId,
+			consultationPrompt(input),
+			outputSchema,
+			reasoningInstructions,
+			checkpoint,
+			signal,
+		);
+		const verified = verifiedAnswer(input, turn.raw);
+		return {
+			checkpoint: turn.checkpoint,
+			content: verified?.content,
+			evidenceId: verified?.evidenceId,
+		};
+	}
+
+	async answerOwnerQuestion(
+		taskId: string,
+		objective: string,
+		signal: AbortSignal,
+	) {
+		const turn = await this.runTurn(
+			taskId,
+			objective,
+			{
+				type: "object",
+				properties: { answer: { type: "string" } },
+				required: ["answer"],
+				additionalProperties: false,
+			},
+			"Answer the authenticated owner's reasoning question without tools. Do not claim to have executed any action. Reply in the owner's language. If more information is required, say what is missing.",
+			null,
+			signal,
+		);
+		return z
+			.strictObject({ answer: z.string().trim().min(1).max(4000) })
+			.parse(JSON.parse(turn.raw)).answer;
+	}
+
+	private async runTurn(
+		taskId: string,
+		message: string,
+		schema: object,
+		instructions: string,
+		checkpoint: string | null,
+		signal: AbortSignal,
+	) {
 		if (this.running)
 			throw new Error("Codex executor is already running a turn");
 		this.running = true;
@@ -251,7 +298,7 @@ export class CodexBackend implements ReasoningBackend {
 			if (
 				this.connection &&
 				(this.connection.rpc.signal.aborted ||
-					this.connection.taskId !== input.taskId ||
+					this.connection.taskId !== taskId ||
 					this.connection.threadId !== checkpoint)
 			)
 				await this.close();
@@ -263,7 +310,7 @@ export class CodexBackend implements ReasoningBackend {
 					model: this.settings.model,
 					approvalPolicy: "never",
 					sandbox: "read-only",
-					developerInstructions: reasoningInstructions,
+					developerInstructions: instructions,
 				};
 				let ref: string | undefined;
 				if (checkpoint) {
@@ -302,15 +349,16 @@ export class CodexBackend implements ReasoningBackend {
 				}
 				await this.checkMcp(rpc, { threadId: ref }, signal);
 				current.threadId = ref;
-				current.taskId = input.taskId;
+				current.taskId = taskId;
 			}
-			const raw = await this.turn(rpc, current.threadId, input, signal);
-			const verified = verifiedAnswer(input, raw);
-			return {
-				checkpoint: current.threadId,
-				content: verified?.content,
-				evidenceId: verified?.evidenceId,
-			};
+			const raw = await this.turn(
+				rpc,
+				current.threadId,
+				message,
+				schema,
+				signal,
+			);
+			return { raw, checkpoint: current.threadId };
 		} catch (error) {
 			await this.close();
 			throw error;
@@ -322,7 +370,8 @@ export class CodexBackend implements ReasoningBackend {
 	private async turn(
 		rpc: CodexRpc,
 		threadId: string,
-		input: Consultation,
+		message: string,
+		schema: object,
 		signal: AbortSignal,
 	) {
 		const stop = AbortSignal.any([signal, rpc.signal]);
@@ -379,11 +428,11 @@ export class CodexBackend implements ReasoningBackend {
 						input: [
 							{
 								type: "text",
-								text: consultationPrompt(input),
+								text: message,
 								text_elements: [],
 							},
 						],
-						outputSchema,
+						outputSchema: schema,
 					},
 					stop,
 				),

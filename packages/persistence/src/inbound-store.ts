@@ -4,7 +4,7 @@ import type {
 	IncomingCall,
 } from "../../telephony/src/inbound.js";
 import type { Observation } from "../../telephony/src/outbound.js";
-import { publishInboundMessage } from "./task-store.js";
+import { publishInboundMessage, scheduleOwnerReasoning } from "./task-store.js";
 import type { Database } from "./db.js";
 import { inboundCalls, inbox, operations, workers } from "./schema.js";
 
@@ -65,8 +65,13 @@ export class InboundStore {
 						ready: boolean;
 						occupied: boolean;
 						used: number;
+						ownerReady: boolean;
+						ownerAttempts: number;
 					}>(sql`
 						select exists(select 1 from ${workers} where inbound and heartbeat_at > now() - interval '5 seconds') ready,
+							exists(select 1 from ${workers} where inbound_owner and heartbeat_at > now() - interval '5 seconds') "ownerReady",
+							(select count(*)::int from ${inboundCalls} where mode = 'owner' and caller = ${call.caller ?? null}
+							 and created_at >= now() - interval '10 minutes') "ownerAttempts",
 							(exists(select 1 from ${operations} where active_slot is not null) or
 							 exists(select 1 from ${inboundCalls} where active_slot is not null)) occupied,
 							(select count(*)::int from ${inboundCalls} where test_window = ${limits.window}) used`);
@@ -75,6 +80,21 @@ export class InboundStore {
 							action: "reject",
 							status: 480,
 							reason: "INBOUND_WORKER_UNAVAILABLE",
+						};
+					else if (proposed.route.mode === "owner" && !admission.ownerReady)
+						decision = {
+							action: "reject",
+							status: 480,
+							reason: "OWNER_WORKER_UNAVAILABLE",
+						};
+					else if (
+						proposed.route.mode === "owner" &&
+						admission.ownerAttempts >= 3
+					)
+						decision = {
+							action: "reject",
+							status: 486,
+							reason: "OWNER_ATTEMPT_LIMIT",
 						};
 					else if (admission.occupied || admission.used >= limits.maxCalls) {
 						decision = {
@@ -134,7 +154,7 @@ export class InboundStore {
 			);
 	}
 
-	async claim(now: Date) {
+	async claim(now: Date, ownerEnabled: boolean) {
 		const [call] = await this.db
 			.update(inboundCalls)
 			.set({ observingSince: now })
@@ -143,11 +163,51 @@ export class InboundStore {
 					eq(inboundCalls.state, "APPLIED"),
 					isNotNull(inboundCalls.activeSlot),
 					isNull(inboundCalls.observingSince),
+					ownerEnabled ? undefined : sql`${inboundCalls.mode} <> 'owner'`,
 					gt(inboundCalls.stopAt, now),
 				),
 			)
 			.returning();
 		return call;
+	}
+
+	async markOwnerVerified(sessionId: string) {
+		await this.db
+			.update(inboundCalls)
+			.set({ ownerVerifiedAt: new Date() })
+			.where(
+				and(
+					eq(inboundCalls.sessionId, sessionId),
+					eq(inboundCalls.mode, "owner"),
+					isNotNull(inboundCalls.activeSlot),
+					isNull(inboundCalls.ownerVerifiedAt),
+				),
+			);
+	}
+
+	createOwnerTask(sessionId: string, objective: string) {
+		return this.db.transaction(async (tx) => {
+			const [call] = await tx
+				.select()
+				.from(inboundCalls)
+				.where(eq(inboundCalls.sessionId, sessionId))
+				.for("update");
+			if (
+				call?.mode !== "owner" ||
+				!call.ownerVerifiedAt ||
+				!call.activeSlot ||
+				!call.stopAt ||
+				call.stopAt <= new Date()
+			)
+				return;
+			const taskId = await scheduleOwnerReasoning(tx, sessionId, objective);
+			if (taskId)
+				await tx
+					.update(inboundCalls)
+					.set({ taskId })
+					.where(eq(inboundCalls.sessionId, sessionId));
+			return taskId;
+		});
 	}
 
 	async capture(
@@ -211,7 +271,7 @@ export class InboundStore {
 								(call.segments?.length ?? 0) >= 128,
 							usageSeconds,
 						})
-					: null;
+					: call.taskId;
 			await tx
 				.update(inboundCalls)
 				.set({ state: "CLOSED", activeSlot: null, segments: null, taskId })

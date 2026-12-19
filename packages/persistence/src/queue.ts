@@ -11,6 +11,7 @@ import { recordState } from "./task-store.js";
 
 export const taskQueue = "task-execution";
 export const liveQueue = "live-outbound";
+export const ownerQueue = "owner-reasoning";
 export type TaskJob = { taskId: string; operationKey: string };
 type LiveWorker = {
 	run(job: TaskJob): Promise<void>;
@@ -43,6 +44,11 @@ export async function migrateDatabase(url: string) {
 			retryDelay: 3,
 			expireInSeconds: 300,
 		});
+		await queue.createQueue(ownerQueue, {
+			retryLimit: 2,
+			retryDelay: 3,
+			expireInSeconds: 240,
+		});
 	} finally {
 		await queue.stop();
 		await database.close();
@@ -60,7 +66,11 @@ export async function dispatchOutbox(db: Database, queue: PgBoss) {
 			.for("update", { skipLocked: true });
 		for (const record of records) {
 			const job = await queue.send(
-				record.type === "LIVE_OUTBOUND" ? liveQueue : taskQueue,
+				record.type === "LIVE_OUTBOUND"
+					? liveQueue
+					: record.type === "OWNER_REASONING"
+						? ownerQueue
+						: taskQueue,
 				{
 					taskId: record.taskId,
 					operationKey: record.operationKey,
@@ -136,6 +146,9 @@ export async function startQueueWorker(
 		readonly enabled: boolean;
 		recover(): Promise<void>;
 		stop(): Promise<void>;
+		readonly ownerEnabled: boolean;
+		readonly ownerReasoningEnabled: boolean;
+		runOwner(job: TaskJob): Promise<void>;
 	},
 ) {
 	const queue = new PgBoss({
@@ -162,6 +175,7 @@ export async function startQueueWorker(
 						id: workerId,
 						mode: live || inbound?.enabled ? "live-test" : "local-test",
 						inbound: inbound?.enabled ?? false,
+						inboundOwner: inbound?.ownerEnabled ?? false,
 						heartbeatAt: new Date(),
 					})
 					.onConflictDoUpdate({
@@ -192,6 +206,15 @@ export async function startQueueWorker(
 				{ pollingIntervalSeconds: 0.5 },
 				async (jobs) => {
 					for (const job of jobs) await live.run(job.data);
+				},
+			);
+		}
+		if (inbound?.ownerReasoningEnabled) {
+			await queue.work<TaskJob>(
+				ownerQueue,
+				{ pollingIntervalSeconds: 0.5 },
+				async (jobs) => {
+					for (const job of jobs) await inbound.runOwner(job.data);
 				},
 			);
 		}

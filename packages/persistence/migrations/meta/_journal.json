@@ -43,6 +43,13 @@
       "when": 1797646423448,
       "tag": "0005_inbound_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797646672538,
+      "tag": "0006_session_owner_keypad",
+      "breakpoints": true
     }
   ]
 }

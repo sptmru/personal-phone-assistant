@@ -15,10 +15,13 @@ export async function registerInbound(
 	config: Config,
 	send?: typeof fetch,
 ) {
-	if (!config.OPENAI_WEBHOOK_SECRET || !config.OPENAI_API_KEY) return;
+	if (!config.OPENAI_WEBHOOK_SECRET || !config.OPENAI_INBOUND_API_KEY) return;
 	const verifier = new Webhook(config.OPENAI_WEBHOOK_SECRET);
 	const provider = new LiveCallControl(
-		{ apiKey: config.OPENAI_API_KEY, projectId: config.OPENAI_PROJECT_ID },
+		{
+			apiKey: config.OPENAI_INBOUND_API_KEY,
+			projectId: config.OPENAI_PROJECT_ID,
+		},
 		send,
 	);
 	const store = new InboundStore(db);
@@ -41,6 +44,8 @@ export async function registerInbound(
 		scope.post<{ Body: Buffer }>(
 			"/webhooks/openai-live",
 			async (request, reply) => {
+				if (!Buffer.isBuffer(request.body))
+					return reply.code(400).send({ code: "INVALID_WEBHOOK" });
 				let call: ReturnType<typeof verifyIncoming>;
 				try {
 					call = verifyIncoming(verifier, request.body, request.headers);
@@ -52,6 +57,7 @@ export async function registerInbound(
 						call,
 						config.INBOUND_ROUTES,
 						config.INBOUND_ALLOWED_CALLERS,
+						config.INBOUND_OWNER_CALLERS,
 					);
 					const decision = await store.reserve(call, proposed, limits);
 					if (decision)

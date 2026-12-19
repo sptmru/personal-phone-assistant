@@ -57,6 +57,10 @@ const configSchema = z.object({
 	ENABLE_INBOUND: yes,
 	INBOUND_ROUTES: json(z.array(inboundRoute).max(32), "[]"),
 	INBOUND_ALLOWED_CALLERS: json(z.array(phone).max(10), "[]"),
+	INBOUND_OWNER_CALLERS: json(z.array(phone).max(3), "[]"),
+	ENABLE_OWNER_REASONING: yes,
+	INBOUND_OWNER_PIN_FILE: z.string().startsWith("/").optional(),
+	INBOUND_OWNER_PROMPT_FILE: z.string().startsWith("/").optional(),
 	INBOUND_TEST_WINDOW: z
 		.string()
 		.regex(/^[\w-]{1,64}$/)
@@ -72,7 +76,7 @@ const configSchema = z.object({
 		.string()
 		.regex(/^whsec_[A-Za-z0-9+/]+={0,2}$/)
 		.optional(),
-	OPENAI_API_KEY: optional,
+	OPENAI_INBOUND_API_KEY: optional,
 	OPENAI_PROJECT_ID: optional,
 	ENABLE_CODEX_REASONING: yes,
 	ENABLE_OPENROUTER_REASONING: yes,
@@ -142,7 +146,7 @@ export function readConfig(
 	) {
 		throw new Error("Duplicate inbound DID");
 	}
-	if (config.OPENAI_WEBHOOK_SECRET && !config.OPENAI_API_KEY) {
+	if (config.OPENAI_WEBHOOK_SECRET && !config.OPENAI_INBOUND_API_KEY) {
 		throw new Error(
 			"The OpenAI webhook requires Live call control credentials",
 		);
@@ -150,13 +154,26 @@ export function readConfig(
 	if (
 		config.ENABLE_INBOUND &&
 		(config.APP_MODE !== "live-test" ||
-			!config.OPENAI_WEBHOOK_SECRET ||
+			!config.OPENAI_INBOUND_API_KEY ||
 			!config.INBOUND_TEST_WINDOW ||
 			!config.INBOUND_ROUTES.length ||
 			!config.INBOUND_ALLOWED_CALLERS.length)
 	) {
 		throw new Error(
 			"Inbound live test requires signed ingress, routes, approved callers and a test window",
+		);
+	}
+	if (
+		config.ENABLE_OWNER_REASONING &&
+		(!config.ENABLE_INBOUND ||
+			!config.ENABLE_CODEX_REASONING ||
+			!config.INBOUND_OWNER_CALLERS.length ||
+			!config.INBOUND_OWNER_PIN_FILE ||
+			!config.INBOUND_OWNER_PROMPT_FILE ||
+			!config.INBOUND_ROUTES.some(({ mode }) => mode === "owner"))
+	) {
+		throw new Error(
+			"Owner reasoning requires a protected inbound owner route and the isolated Codex backend",
 		);
 	}
 	const external = [
