@@ -84,6 +84,10 @@ export const callAttempts = pgTable(
 			.references(() => tasks.id, { onDelete: "cascade" }),
 		state: text("state").$type<CallAttempt["state"]>().notNull(),
 		outcome: text("outcome").$type<CallAttempt["outcome"]>(),
+		direction: text("direction")
+			.$type<"outbound" | "inbound">()
+			.notNull()
+			.default("outbound"),
 		createdAt: time("created_at").notNull().defaultNow(),
 		endedAt: time("ended_at"),
 		costCents: doublePrecision("cost_cents"),
@@ -253,5 +257,8 @@ export const inboundCalls = pgTable("inbound_calls", {
 	window: text("test_window"),
 	activeSlot: integer("active_slot").unique(),
 	stopAt: time("stop_at"),
+	observingSince: time("observing_since"),
+	segments: jsonb("segments").$type<CallAttempt["segments"]>(),
+	taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
 	createdAt: time("created_at").notNull().defaultNow(),
 });

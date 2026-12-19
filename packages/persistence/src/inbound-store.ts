@@ -1,8 +1,10 @@
-import { and, eq, isNotNull, lte, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import type {
 	InboundDecision,
 	IncomingCall,
 } from "../../telephony/src/inbound.js";
+import type { Observation } from "../../telephony/src/outbound.js";
+import { publishInboundMessage } from "./task-store.js";
 import type { Database } from "./db.js";
 import { inboundCalls, inbox, operations, workers } from "./schema.js";
 
@@ -132,15 +134,88 @@ export class InboundStore {
 			);
 	}
 
-	async close(sessionId: string) {
-		await this.db
+	async claim(now: Date) {
+		const [call] = await this.db
 			.update(inboundCalls)
-			.set({ state: "CLOSED", activeSlot: null })
+			.set({ observingSince: now })
 			.where(
 				and(
-					eq(inboundCalls.sessionId, sessionId),
+					eq(inboundCalls.state, "APPLIED"),
 					isNotNull(inboundCalls.activeSlot),
+					isNull(inboundCalls.observingSince),
+					gt(inboundCalls.stopAt, now),
 				),
-			);
+			)
+			.returning();
+		return call;
+	}
+
+	async capture(
+		sessionId: string,
+		event: Extract<Observation, { kind: "transcript" }>,
+	) {
+		await this.db.transaction(async (tx) => {
+			const [call] = await tx
+				.select()
+				.from(inboundCalls)
+				.where(eq(inboundCalls.sessionId, sessionId))
+				.for("update");
+			if (!call?.activeSlot || call.mode === "owner") return;
+			const segments = call.segments ?? [];
+			if (segments.length >= 128 || segments.some(({ id }) => id === event.id))
+				return;
+			await tx
+				.update(inboundCalls)
+				.set({
+					segments: [
+						...segments,
+						{
+							id: event.id,
+							text: event.delta,
+							speaker: event.speaker,
+							observedAt: new Date().toISOString(),
+							startMs: event.startMs,
+							endMs: event.endMs,
+						},
+					],
+				})
+				.where(eq(inboundCalls.sessionId, sessionId));
+		});
+	}
+
+	async close(
+		sessionId: string,
+		observationGap = true,
+		usageSeconds: number | null = null,
+	) {
+		await this.db.transaction(async (tx) => {
+			const [call] = await tx
+				.select()
+				.from(inboundCalls)
+				.where(eq(inboundCalls.sessionId, sessionId))
+				.for("update");
+			if (!call?.activeSlot) return;
+			const taskId =
+				call.state === "APPLIED" &&
+				(call.mode === "assistant" || call.mode === "task")
+					? await publishInboundMessage(tx, {
+							sessionId,
+							caller: call.caller,
+							mode: call.mode,
+							startedAt: call.createdAt,
+							endedAt: new Date(),
+							segments: call.segments ?? [],
+							observationGap:
+								observationGap ||
+								!call.observingSince ||
+								(call.segments?.length ?? 0) >= 128,
+							usageSeconds,
+						})
+					: null;
+			await tx
+				.update(inboundCalls)
+				.set({ state: "CLOSED", activeSlot: null, segments: null, taskId })
+				.where(eq(inboundCalls.sessionId, sessionId));
+		});
 	}
 }

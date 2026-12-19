@@ -36,6 +36,7 @@ try {
 						projectId: config.OPENAI_PROJECT_ID,
 					}),
 					config.ENABLE_INBOUND,
+					logger,
 				)
 			: undefined,
 	);

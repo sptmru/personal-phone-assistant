@@ -283,7 +283,12 @@ export class OutboundStore {
 		return tx
 			.select()
 			.from(callAttempts)
-			.where(eq(callAttempts.taskId, taskId))
+			.where(
+				and(
+					eq(callAttempts.taskId, taskId),
+					eq(callAttempts.direction, "outbound"),
+				),
+			)
 			.orderBy(asc(callAttempts.createdAt), asc(callAttempts.id));
 	}
 

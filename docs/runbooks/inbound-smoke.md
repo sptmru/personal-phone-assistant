@@ -16,3 +16,11 @@ The runtime uses the same pinned `standardwebhooks@1.4.2` verifier as the live s
 `pnpm exec vitest run tests/integration/inbound.test.ts` exercises the Fastify route and real PostgreSQL with a fixture Live REST transport. It covers the raw body and replay tolerance, duplicate event and delivery IDs, concurrent Live webhook variants, unknown and ambiguous DID, disabled ingress, and an ambiguous provider outcome holding the shared slot. Rejected calls create only sanitized ingress and decision records. They create no task, reserve no capacity, and do not attach sideband.
 
 Phase 0 verified provider-originated signed ingress, Twilio `Diversion`, accept and reject, and inbound voice. Phase 5 application acceptance requires its own live staging test. [Phase 0 evidence](../../spikes/openai-live-sip/FEASIBILITY.md#real-inbound-reject-and-accept)
+
+## Secretary and callback messages
+
+Use route mode `assistant` to take a message. The model gets a fixed secretary prompt and a local delegation response. It receives no task lookup, owner context or external tools. A worker captures bounded transcript fragments through sideband, tolerates repeated fragment IDs, and publishes one task with an attributed excerpt and evidence when the call closes. A call that drops its observation stream is hung up and recorded with a gap if termination is confirmed. Read the resulting task and inbound call through the existing authenticated MCP and REST task endpoints.
+
+Route mode `task` also asks the caller for a callback reference. An owner client can read the eight-digit `callback_reference` from `GET /v2/tasks/{taskId}` or MCP `get_task` and share it out of band. The worker links the message only when the caller provides one explicit reference and exactly one active task previously dialed the same number within 24 hours. An absent, conflicting or ambiguous reference yields a separate secretary message. The linked message does not advance the prior task or disclose its existence to the caller. Reference recognition depends on the voice transcript. Live recognition remains part of acceptance.
+
+The integration suite exercises sideband via a loopback WebSocket and looks up the resulting call and transcript through authenticated REST. It checks deduplicated capture, no private delegation, linkage among multiple active tasks, and ambiguous-reference fallback.

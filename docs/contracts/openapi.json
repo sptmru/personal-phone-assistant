@@ -805,6 +805,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "callback_reference": { "type": "string", "pattern": "^[0-9]{8}$", "description": "Caller-supplied correlation reference. It confers no authority." },
           "task_id": {
             "type": "string",
             "format": "uuid"
@@ -1009,7 +1010,8 @@
             "type": "string",
             "enum": [
               "inbound",
-              "outbound"
+              "outbound",
+              "inbound"
             ]
           },
           "state": {

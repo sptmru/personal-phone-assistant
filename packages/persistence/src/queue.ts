@@ -132,7 +132,11 @@ export async function startQueueWorker(
 	logger: Logger,
 	localTest: boolean,
 	live?: LiveWorker,
-	inbound?: { readonly enabled: boolean; recover(): Promise<void> },
+	inbound?: {
+		readonly enabled: boolean;
+		recover(): Promise<void>;
+		stop(): Promise<void>;
+	},
 ) {
 	const queue = new PgBoss({
 		connectionString: url,
@@ -207,9 +211,10 @@ export async function startQueueWorker(
 		async stop() {
 			clearInterval(interval);
 			await busy?.catch(() => undefined);
+			await db.delete(workers).where(eq(workers.id, workerId));
+			await inbound?.stop();
 			await live?.stop();
 			await queue.stop();
-			await db.delete(workers).where(eq(workers.id, workerId));
 		},
 	};
 }

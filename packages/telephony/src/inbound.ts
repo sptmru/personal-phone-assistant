@@ -94,7 +94,7 @@ export function inboundDecision(
 	if (!call.caller || !allowedCallers.includes(call.caller)) {
 		return { action: "reject", status: 603, reason: "CALLER_NOT_ALLOWED" };
 	}
-	if (route.mode !== "assistant")
+	if (route.mode === "owner")
 		return { action: "reject", status: 480, reason: "MODE_UNAVAILABLE" };
 	return { action: "accept", route };
 }

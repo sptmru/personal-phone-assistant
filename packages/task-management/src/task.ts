@@ -51,6 +51,7 @@ export type Task = {
 };
 export type CallAttempt = {
 	id: string;
+	direction?: "inbound" | "outbound";
 	state: "starting" | "uncertain" | "dialing" | "ringing" | "active" | "ended";
 	outcome:
 		| "answered"

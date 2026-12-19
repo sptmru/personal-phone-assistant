@@ -36,6 +36,13 @@
       "when": 1797646145885,
       "tag": "0004_signed_live_inbound",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797646423448,
+      "tag": "0005_inbound_messages",
+      "breakpoints": true
     }
   ]
 }

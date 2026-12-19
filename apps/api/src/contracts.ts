@@ -1,3 +1,4 @@
+import { callbackReference } from "../../../packages/task-management/src/call-plan.js";
 import { Ajv } from "ajv";
 import { RE2 } from "re2-wasm";
 import { z } from "zod";
@@ -166,7 +167,7 @@ export function callView(task: Task, call: CallAttempt) {
 	return {
 		task_id: task.id,
 		call_id: call.id,
-		direction: "outbound",
+		direction: call.direction ?? "outbound",
 		state: task.result?.limitations.includes("CALL_TERMINATION_PENDING")
 			? "TERMINATING"
 			: states[call.state],
@@ -226,6 +227,7 @@ export function taskView(task: Task, attempts: CallAttempt[]) {
 		status: task.state,
 		outcome: task.result?.outcome ?? null,
 		objective: task.request.objective,
+		callback_reference: callbackReference(task.id),
 		cancellation_requested: task.cancellationRequested,
 		created_at: task.createdAt.toISOString(),
 		deadline: task.deadline.toISOString(),

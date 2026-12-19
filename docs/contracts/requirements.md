@@ -35,8 +35,8 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R17](../../docs/PRD.md) | 3 and 4 | explicit E.164 or approved contact discovery |
 | [R18](../../docs/PRD.md) | 0 and 5 | signed admission tested across concurrent deliveries in [inbound integration](../../tests/integration/inbound.test.ts); application live smoke pending |
 | [R19](../../docs/PRD.md) | 0 and 5 | dummy keypad evidence and real PIN isolation gate |
-| [R20](../../docs/PRD.md) | 5 | inbound secretary use case and disclosure control |
-| [R21](../../docs/PRD.md) | 5 | callback matching and ambiguity |
+| [R20](../../docs/PRD.md) | 5 | message with evidence, fixture sideband and private delegation denial in [inbound integration](../../tests/integration/inbound.test.ts); live pending |
+| [R21](../../docs/PRD.md) | 5 | verified outbound destination, explicit reference, and ambiguity fallback in [inbound integration](../../tests/integration/inbound.test.ts); live recognition pending |
 | [R22](../../docs/PRD.md) | 0 and 3 | live DTMF evidence and bounded IVR logic |
 | [R23](../../docs/PRD.md) | 3 | separate transport evidence and call classification |
 | [R24](../../docs/PRD.md) | 3 | voicemail decision policy, controlled fixture |

@@ -1,3 +1,11 @@
+import { once } from "node:events";
+import assert from "node:assert/strict";
+import pino from "pino";
+import WebSocket, { WebSocketServer } from "ws";
+import { LiveInboundWorker } from "../../apps/worker/src/live-inbound.js";
+import { callbackReference } from "../../packages/task-management/src/call-plan.js";
+import { LiveCallControl } from "../../packages/telephony/src/openai-live.js";
+import { InboundStore } from "../../packages/persistence/src/inbound-store.js";
 import { createHmac } from "node:crypto";
 import {
 	PostgreSqlContainer,
@@ -9,6 +17,7 @@ import { buildApi } from "../../apps/api/src/app.js";
 import { connect } from "../../packages/persistence/src/db.js";
 import { migrateDatabase } from "../../packages/persistence/src/queue.js";
 import {
+	callAttempts,
 	inboundCalls,
 	inbox,
 	operations,
@@ -93,16 +102,18 @@ function signed(
 	};
 }
 
-function config(enabled = true) {
+const auth = "fixture-authorization-for-inbound-tests";
+function config(enabled = true, mode = "assistant") {
 	return readConfig({
 		DATABASE_URL: pg.getConnectionUri(),
 		APP_MODE: "live-test",
 		LOG_LEVEL: "silent",
+		MCP_CLIENTS: JSON.stringify([
+			{ id: "fixture", token: auth, scopes: ["calls:read"] },
+		]),
 		ENABLE_INBOUND: String(enabled),
 		INBOUND_ALLOWED_CALLERS: JSON.stringify([caller]),
-		INBOUND_ROUTES: JSON.stringify([
-			{ did, trunk: "fixture-twilio", mode: "assistant" },
-		]),
+		INBOUND_ROUTES: JSON.stringify([{ did, trunk: "fixture-twilio", mode }]),
 		INBOUND_TEST_WINDOW: "fixture-window",
 		OPENAI_API_KEY: "fixture-only",
 		OPENAI_WEBHOOK_SECRET: `whsec_${secret.toString("base64")}`,
@@ -110,14 +121,12 @@ function config(enabled = true) {
 }
 
 async function ready() {
-	await database.db
-		.insert(workers)
-		.values({
-			id: "9f695917-579d-47e0-925d-458bce65bb5b",
-			mode: "live-test",
-			inbound: true,
-			heartbeatAt: new Date(),
-		});
+	await database.db.insert(workers).values({
+		id: "9f695917-579d-47e0-925d-458bce65bb5b",
+		mode: "live-test",
+		inbound: true,
+		heartbeatAt: new Date(),
+	});
 }
 
 function provider(
@@ -275,4 +284,180 @@ test("holds uncertain acceptance and rejects a different session while the slot 
 	} finally {
 		await api.close();
 	}
+});
+
+async function runInboundConversation(
+	mode: "assistant" | "task",
+	words: string,
+) {
+	await ready();
+	const sessionId = "live_message";
+	const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+	await once(server, "listening");
+	const address = server.address();
+	assert(address && typeof address !== "string");
+	const append = vi.fn();
+	server.on("connection", (peer) => {
+		const event = (type: string, event_id: string, data = {}) =>
+			peer.send(JSON.stringify({ type, event_id, ...data }));
+		event("session.input_transcript.delta", "message_1", {
+			delta: words,
+			start_ms: 100,
+			end_ms: 1200,
+		});
+		event("session.input_transcript.delta", "message_1", {
+			delta: "duplicate should be dropped",
+		});
+		event("session.delegation.created", "delegation_1", {
+			delegation: { type: "client", id: "del_message", target: "client" },
+		});
+		peer.on("message", (value) => {
+			append(JSON.parse(value.toString()));
+			event("session.closed", "closed_1", {
+				session: { id: sessionId },
+				reason: "remote_hangup",
+				usage: { seconds: 2 },
+			});
+		});
+	});
+	const send = provider();
+	const control = new LiveCallControl(
+		{ apiKey: "fixture-only" },
+		send,
+		() => new WebSocket(`ws://127.0.0.1:${address.port}`),
+	);
+	const worker = new LiveInboundWorker(
+		new InboundStore(database.db),
+		control,
+		true,
+		pino({ level: "silent" }),
+	);
+	const api = await buildApi(database.db, config(true, mode), send);
+	try {
+		expect(
+			(await api.inject(signed(fixture(sessionId, "evt_message")))).statusCode,
+		).toBe(204);
+		await worker.recover();
+		const read = async () =>
+			(
+				await database.db
+					.select()
+					.from(inboundCalls)
+					.where(eq(inboundCalls.sessionId, sessionId))
+			)[0];
+		await expect
+			.poll(async () => (await read()).state, { timeout: 5000 })
+			.toBe("CLOSED");
+		const call = await read();
+		expect(call.activeSlot).toBeNull();
+		expect(call.segments).toBeNull();
+		expect(append).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				type: "session.commentary.append",
+				delegation_id: "del_message",
+			}),
+		);
+		expect(JSON.stringify(append.mock.calls)).not.toContain(words);
+		expect(send).toHaveBeenCalledTimes(1);
+		const headers = { Authorization: `Bearer ${auth}` };
+		const task = await api.inject({ url: `/v2/tasks/${call.taskId}`, headers });
+		expect(task.statusCode).toBe(200);
+		const { calls } = task.json<{ calls: string[] }>();
+		const [attempt] = await database.db
+			.select()
+			.from(callAttempts)
+			.where(eq(callAttempts.taskId, call.taskId ?? ""));
+		expect(calls).toContain(attempt.id);
+		const transcript = await api.inject({
+			url: `/v2/tasks/${call.taskId}/calls/${attempt.id}/transcript`,
+			headers,
+		});
+		expect(transcript.statusCode).toBe(200);
+		expect(transcript.body).toContain(words);
+		expect(transcript.body).not.toContain("duplicate should be dropped");
+		return call.taskId;
+	} finally {
+		await worker.stop();
+		await api.close();
+		for (const peer of server.clients) peer.terminate();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
+}
+
+test("secretary captures one message with evidence and resolves no private delegation", async () => {
+	const words = "Please tell the owner I can meet on Tuesday.";
+	const id = await runInboundConversation("assistant", words);
+	const [task] = await database.db
+		.select()
+		.from(tasks)
+		.where(eq(tasks.id, id ?? ""));
+	expect(task).toMatchObject({
+		state: "COMPLETED",
+		result: {
+			outcome: "SUCCESS",
+			summary: `Caller message (excerpt): ${words}`,
+			evidence: [{ segmentId: "message_1" }],
+		},
+	});
+});
+
+async function callbackTask(id: string, number = caller, ended = false) {
+	await database.db
+		.insert(tasks)
+		.values({
+			id,
+			actorId: "fixture",
+			idempotencyKey: id,
+			mode: "live-test",
+			state: ended ? "COMPLETED" : "WAITING_RETRY",
+			request: {
+				objective: "Private objective",
+				contacts: [{ phone: number }],
+				fields: {},
+			},
+			notBefore: new Date(),
+			deadline: new Date(Date.now() + 60_000),
+		});
+	await database.db
+		.insert(operations)
+		.values({
+			key: `task:${id}:outbound-create`,
+			taskId: id,
+			type: "OUTBOUND_CREATE",
+			state: "RESOLVED",
+			sessionRef: "outgoing_fixture",
+		});
+}
+
+test("callback with the same recent destination and one explicit reference attaches without changing the existing task", async () => {
+	const id = "12345678-1000-4000-8000-000000000001";
+	await callbackTask(id);
+	await callbackTask("12345679-1000-4000-8000-000000000001");
+	const linked = await runInboundConversation(
+		"task",
+		`Calling about reference ${callbackReference(id)}. Tuesday works.`,
+	);
+	expect(linked).toBe(id);
+	const [task] = await database.db.select().from(tasks).where(eq(tasks.id, id));
+	expect(task).toMatchObject({
+		state: "WAITING_RETRY",
+		revision: 0,
+		result: null,
+	});
+});
+
+test("callback with the same reference on two eligible tasks becomes a separate message", async () => {
+	const id = "12345678-1000-4000-8000-000000000001";
+	await callbackTask(id);
+	await callbackTask("12345678-1000-4000-8000-000000000002");
+	const captured = await runInboundConversation(
+		"task",
+		`Calling about reference ${callbackReference(id)}. Tuesday works.`,
+	);
+	expect(captured).not.toBe(id);
+	const [task] = await database.db
+		.select()
+		.from(tasks)
+		.where(eq(tasks.id, captured ?? ""));
+	expect(task.actorId).toBe("inbound-secretary");
 });

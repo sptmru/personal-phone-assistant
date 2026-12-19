@@ -1,4 +1,20 @@
-import { and, desc, eq, lt, or, sql } from "drizzle-orm";
+import {
+	and,
+	desc,
+	eq,
+	gt,
+	gte,
+	inArray,
+	isNotNull,
+	lt,
+	lte,
+	or,
+	sql,
+} from "drizzle-orm";
+import {
+	callbackReference,
+	outboundPlan,
+} from "../../task-management/src/call-plan.js";
 import { AppError } from "../../shared-kernel/src/errors.js";
 import {
 	type CreateIntent,
@@ -9,7 +25,13 @@ import {
 	terminal,
 } from "../../task-management/src/task.js";
 import type { Database, Transaction } from "./db.js";
-import { callAttempts, outbox, taskEvents, tasks } from "./schema.js";
+import {
+	callAttempts,
+	operations,
+	outbox,
+	taskEvents,
+	tasks,
+} from "./schema.js";
 
 export async function recordState(
 	tx: Transaction,
@@ -143,4 +165,141 @@ export class PostgresTasks implements TaskStore {
 			return updated;
 		});
 	}
+}
+
+export type IncomingMessage = {
+	sessionId: string;
+	caller: string | null;
+	mode: "assistant" | "task";
+	startedAt: Date;
+	endedAt: Date;
+	segments: NonNullable<
+		import("../../task-management/src/task.js").CallAttempt["segments"]
+	>;
+	observationGap: boolean;
+	usageSeconds: number | null;
+};
+
+export async function publishInboundMessage(
+	tx: Transaction,
+	call: IncomingMessage,
+) {
+	const callerText = call.segments
+		.filter(({ speaker }) => speaker === "recipient")
+		.map(({ text }) => text)
+		.join("")
+		.trim()
+		.replace(/\s+/g, " ");
+	const references = new Set(
+		[
+			...callerText.matchAll(
+				/(?<![\p{L}\p{N}])(?:reference|код|номер)\s*[:#-]?\s*(\d(?:[ -]?\d){7})(?![ -]?\d)/giu,
+			),
+		].map(([, value]) => value.replace(/\D/g, "")),
+	);
+	let taskId: string | undefined;
+	if (call.mode === "task" && call.caller && references.size === 1) {
+		const match = [...references][0];
+		const candidates = await tx
+			.select({ task: tasks, key: operations.key })
+			.from(tasks)
+			.innerJoin(operations, eq(operations.taskId, tasks.id))
+			.where(
+				and(
+					eq(operations.type, "OUTBOUND_CREATE"),
+					isNotNull(operations.sessionRef),
+					inArray(tasks.state, [
+						"QUEUED",
+						"RUNNING",
+						"WAITING_USER",
+						"WAITING_RETRY",
+					]),
+					gt(tasks.deadline, call.endedAt),
+					gte(
+						operations.createdAt,
+						new Date(call.startedAt.getTime() - 24 * 60 * 60 * 1000),
+					),
+					lte(operations.createdAt, call.startedAt),
+				),
+			)
+			.for("update", { of: tasks });
+		const matching = new Set(
+			candidates
+				.filter(({ task, key }) => {
+					const route = /^task:[a-f0-9-]+:outbound-create(?::(\d+))?$/i.exec(
+						key,
+					);
+					return (
+						route &&
+						callbackReference(task.id) === match &&
+						outboundPlan(task.request)[Number(route[1] ?? 0)] === call.caller
+					);
+				})
+				.map(({ task }) => task.id),
+		);
+		if (matching.size === 1) taskId = [...matching][0];
+	}
+	if (!taskId) {
+		const [created] = await tx
+			.insert(tasks)
+			.values({
+				actorId: "inbound-secretary",
+				idempotencyKey: `message:${call.sessionId}`,
+				request: {
+					objective: "Take an inbound message",
+					profile: "secretary",
+					reasoning_backend: "native",
+					fields: {},
+				},
+				state: "COMPLETED",
+				createdAt: call.startedAt,
+				notBefore: call.startedAt,
+				deadline: new Date(
+					Math.max(call.startedAt.getTime() + 1, call.endedAt.getTime()),
+				),
+				result: result(
+					callerText
+						? call.observationGap
+							? "PARTIAL"
+							: "SUCCESS"
+						: "UNKNOWN",
+					callerText
+						? `Caller message (excerpt): ${callerText.slice(0, 500)}`
+						: "No caller message was captured.",
+					call.observationGap ? ["OBSERVATION_GAP"] : [],
+				),
+			})
+			.returning();
+		taskId = created.id;
+		await recordState(tx, created, "INBOUND_MESSAGE_CAPTURED");
+	}
+	const [attempt] = await tx
+		.insert(callAttempts)
+		.values({
+			taskId,
+			state: "ended",
+			direction: "inbound",
+			outcome: callerText ? "answered" : "unknown",
+			createdAt: call.startedAt,
+			endedAt: call.endedAt,
+			segments: call.segments,
+			usageSeconds: call.usageSeconds,
+			observationGap: call.observationGap,
+		})
+		.returning({ id: callAttempts.id });
+	if (taskId) {
+		const [task] = await tx.select().from(tasks).where(eq(tasks.id, taskId));
+		if (task.actorId === "inbound-secretary" && callerText && task.result) {
+			const evidence = call.segments
+				.filter(({ speaker }) => speaker === "recipient")
+				.map(({ id }) => ({ attemptId: attempt.id, segmentId: id }));
+			await tx
+				.update(tasks)
+				.set({ result: { ...task.result, evidence } })
+				.where(eq(tasks.id, taskId));
+		} else {
+			await recordState(tx, task, "INBOUND_CALLBACK_LINKED", "CALL_ATTACHED");
+		}
+	}
+	return taskId;
 }

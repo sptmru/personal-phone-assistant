@@ -23,3 +23,10 @@ export function outboundJobKey(taskId: string, index: number) {
 		? `task:${taskId}:execute`
 		: `task:${taskId}:execute:${index}`;
 }
+
+export function callbackReference(taskId: string) {
+	return String(Number.parseInt(taskId.slice(0, 8), 16) % 100_000_000).padStart(
+		8,
+		"0",
+	);
+}
