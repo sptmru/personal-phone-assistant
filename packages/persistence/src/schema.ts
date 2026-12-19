@@ -264,6 +264,7 @@ export const inboundCalls = pgTable("inbound_calls", {
 	stopAt: time("stop_at"),
 	cleanupAttempts: integer("cleanup_attempts").notNull().default(0),
 	nextCleanupAt: time("next_cleanup_at"),
+	cleanupAcknowledgedAt: time("cleanup_acknowledged_at"),
 	observingSince: time("observing_since"),
 	ownerVerifiedAt: time("owner_verified_at"),
 	segments: jsonb("segments").$type<CallAttempt["segments"]>(),

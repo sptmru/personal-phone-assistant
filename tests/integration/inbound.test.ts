@@ -551,7 +551,21 @@ async function ownerConversation(
 			}
 		});
 	});
-	const send = provider();
+	const send = vi.fn<typeof fetch>(async (url) => {
+		if (String(url).endsWith("/hangup")) {
+			for (const peer of socket.clients)
+				peer.send(
+					JSON.stringify({
+						type: "session.closed",
+						event_id: "closed_after_hangup",
+						session: { id: session },
+						reason: "close_requested",
+						usage: { seconds: 4 },
+					}),
+				);
+		}
+		return new Response(null, { status: 200 });
+	});
 	const worker = new LiveInboundWorker(
 		new InboundStore(database.db),
 		new LiveCallControl(
@@ -812,5 +826,51 @@ test("uncertain decision cleanup is fenced across workers and retains the slot f
 		expect(await a.unresolved()).toEqual([]);
 	} finally {
 		await api.close();
+	}
+});
+
+test("accepted inbound hangup without a finalization event retains the shared slot and does not retry", async () => {
+	await ready();
+	const sessionId = "live_hangup_ack";
+	const send = provider();
+	const api = await buildApi(database.db, config(), send);
+	const store = new InboundStore(database.db);
+	const worker = new LiveInboundWorker(
+		store,
+		new LiveCallControl({ apiKey: "fixture-only" }, send),
+		true,
+		pino({ level: "silent" }),
+	);
+	try {
+		await api.inject(signed(fixture(sessionId, "evt_hangup_ack")));
+		await database.db
+			.update(inboundCalls)
+			.set({ stopAt: new Date(0) })
+			.where(eq(inboundCalls.sessionId, sessionId));
+		await worker.recover();
+		const [call] = await database.db
+			.select()
+			.from(inboundCalls)
+			.where(eq(inboundCalls.sessionId, sessionId));
+		expect(call).toMatchObject({
+			state: "APPLIED",
+			activeSlot: 1,
+			cleanupAcknowledgedAt: expect.any(Date),
+		});
+		expect(
+			await store.claimCleanup(sessionId, new Date(Date.now() + 100_000)),
+		).toBe(false);
+		await api.inject(
+			signed(
+				fixture("live_busy_after_ack", "evt_busy_after_ack"),
+				"delivery_2",
+			),
+		);
+		expect(
+			send.mock.calls.map(([url]) => String(url).split("/").at(-1)),
+		).toEqual(["accept", "hangup", "reject"]);
+	} finally {
+		await api.close();
+		await worker.stop();
 	}
 });

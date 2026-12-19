@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { OwnerKeypad } from "../../../packages/authorization/src/owner-keypad.js";
 import { LiveKeypad } from "../../../packages/telephony/src/live-keypad.js";
 import type { InboundOwner } from "./inbound-owner-config.js";
@@ -114,18 +115,31 @@ export class LiveInboundWorker {
 		const segments = new Set<string>();
 		let requested = false;
 		const observed = new AbortController();
-		const signal = AbortSignal.any([
+		const closeRequested = AbortSignal.any([
 			this.stopping.signal,
-			observed.signal,
 			AbortSignal.timeout(Math.max(0, stopAt.getTime() - Date.now())),
 			...(keypad ? [keypad.closed.signal] : []),
 		]);
+		let cleanup: Promise<void> | undefined;
+		let drainTimer: ReturnType<typeof setTimeout> | undefined;
+		const requestClose = addAbortListener(closeRequested, () => {
+			cleanup = this.cleanup(id).catch(() =>
+				this.logger.warn("Inbound hangup state unavailable"),
+			);
+			drainTimer = setTimeout(() => observed.abort(), 3500);
+		});
 		let closed: Extract<Observation, { kind: "closed" }> | undefined;
 		try {
 			await this.provider.observe(
 				id,
-				signal,
+				observed.signal,
 				async (event, sideband) => {
+					if (event.kind === "closed") {
+						closed = event;
+						observed.abort();
+						return true;
+					}
+					if (closeRequested.aborted) return false;
 					if (ownerCall && authorized && !requested) {
 						if (
 							event.kind === "transcript" &&
@@ -158,15 +172,13 @@ export class LiveInboundWorker {
 								"Continue taking the caller’s message. There is no private information or external action available.",
 							);
 					}
-					if (event.kind === "closed") {
-						closed = event;
-						observed.abort();
-					}
 					return true;
 				},
 				keypad,
 			);
 		} finally {
+			requestClose[Symbol.dispose]();
+			clearTimeout(drainTimer);
 			clearTimeout(authTimer);
 			pin?.clear();
 			if (pinVerified) await this.store.markOwnerVerified(id);
@@ -176,12 +188,13 @@ export class LiveInboundWorker {
 					closed.reason === "connection_lost",
 					closed.seconds,
 				);
-			else await this.cleanup(id);
+			else if (!cleanup) await this.cleanup(id);
+			await cleanup;
 		}
 	}
 	private async cleanup(sessionId: string) {
 		if (!(await this.store.claimCleanup(sessionId, new Date()))) return;
 		if (await this.provider.hangup(sessionId))
-			await this.store.close(sessionId);
+			await this.store.acknowledgeCleanup(sessionId);
 	}
 }

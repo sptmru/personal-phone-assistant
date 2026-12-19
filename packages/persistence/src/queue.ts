@@ -247,7 +247,14 @@ export async function startQueueWorker(
 		void pump().catch(() => logger.error("Task dispatch or heartbeat failed"));
 	}, 500);
 	logger.info(
-		{ mode: live ? "live-test" : localTest ? "local-test" : "disabled" },
+		{
+			mode:
+				live || inbound?.enabled
+					? "live-test"
+					: localTest
+						? "local-test"
+						: "disabled",
+		},
 		"Task queue worker started",
 	);
 	return {

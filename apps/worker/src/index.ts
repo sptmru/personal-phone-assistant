@@ -24,6 +24,18 @@ try {
 		: undefined;
 	await ownerBackend?.checkReady();
 	await live?.backends.codex?.checkReady();
+	const notifications =
+		config.APP_MODE === "live-test" &&
+		config.NOTIFICATION_URL &&
+		config.NOTIFICATION_SECRET &&
+		config.NOTIFICATION_NOT_BEFORE
+			? new Notifications(
+					new NotificationStore(database.db),
+					config.NOTIFICATION_SECRET,
+					config.NOTIFICATION_URL,
+					new Date(config.NOTIFICATION_NOT_BEFORE),
+				)
+			: undefined;
 	const worker = await startQueueWorker(
 		config.DATABASE_URL,
 		database.db,
@@ -57,18 +69,7 @@ try {
 			: undefined,
 		config.PROVIDER_EVENT_RETENTION_DAYS,
 	);
-	const notifications =
-		config.APP_MODE === "live-test" &&
-		config.NOTIFICATION_URL &&
-		config.NOTIFICATION_SECRET &&
-		config.NOTIFICATION_NOT_BEFORE
-			? new Notifications(
-					new NotificationStore(database.db),
-					config.NOTIFICATION_SECRET,
-					config.NOTIFICATION_URL,
-					new Date(config.NOTIFICATION_NOT_BEFORE),
-				)
-			: undefined;
+
 	let delivering: Promise<void> | undefined;
 	const relay =
 		notifications &&

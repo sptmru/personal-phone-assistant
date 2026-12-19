@@ -1,0 +1,1 @@
+ALTER TABLE "inbound_calls" ADD COLUMN "cleanup_acknowledged_at" timestamp with time zone;

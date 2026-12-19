@@ -167,6 +167,7 @@ export class InboundStore {
 					eq(inboundCalls.sessionId, sessionId),
 					isNotNull(inboundCalls.activeSlot),
 					lt(inboundCalls.cleanupAttempts, maxCleanupAttempts),
+					isNull(inboundCalls.cleanupAcknowledgedAt),
 					or(
 						isNull(inboundCalls.nextCleanupAt),
 						lte(inboundCalls.nextCleanupAt, now),
@@ -177,6 +178,18 @@ export class InboundStore {
 		return !!claimed;
 	}
 
+	async acknowledgeCleanup(sessionId: string) {
+		await this.db
+			.update(inboundCalls)
+			.set({ cleanupAcknowledgedAt: new Date() })
+			.where(
+				and(
+					eq(inboundCalls.sessionId, sessionId),
+					isNull(inboundCalls.cleanupAcknowledgedAt),
+				),
+			);
+	}
+
 	unresolved(now = new Date()) {
 		return this.db
 			.select({
@@ -184,6 +197,7 @@ export class InboundStore {
 				decision_state: inboundCalls.state,
 				deadline: inboundCalls.stopAt,
 				cleanup_attempts: inboundCalls.cleanupAttempts,
+				cleanup_acknowledged_at: inboundCalls.cleanupAcknowledgedAt,
 			})
 			.from(inboundCalls)
 			.where(
@@ -206,13 +220,11 @@ export class InboundStore {
 				.for("update");
 			if (!call?.activeSlot || !call.stopAt || call.stopAt > new Date())
 				return false;
-			await tx
-				.insert(inbox)
-				.values({
-					provider: "operator-inbound",
-					eventKey: sessionId,
-					observation: evidence,
-				});
+			await tx.insert(inbox).values({
+				provider: "operator-inbound",
+				eventKey: sessionId,
+				observation: evidence,
+			});
 			await this.complete(tx, call, true, null);
 			return true;
 		});

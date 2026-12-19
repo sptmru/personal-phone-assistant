@@ -29,15 +29,15 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R10](../../docs/PRD.md) | 2 and 6 | state transitions, cancellation and terminal invariants |
 | [R11](../../docs/PRD.md) | 3 | task objective outcome independent of answered call |
 | [R12](../../docs/PRD.md) | 2 | persisted async task and worker restart |
-| [R13](../../docs/PRD.md) | 4 and 6 | supervised grants consumed per attempt, including the second call; autonomous and single-call covered in [outbound integration](../../tests/integration/outbound.test.ts) |
+| [R13](../../docs/PRD.md) | 4 and 6 | supervised grants consumed per attempt, including the second call. Autonomous and single-call are covered in [outbound integration](../../tests/integration/outbound.test.ts) |
 | [R14](../../docs/PRD.md) | 6 | time, attempt and concurrency limits |
 | [R15](../../docs/PRD.md) | 3 | validate partial and unknown outcomes |
 | [R16](../../docs/PRD.md) | 3 and 6 | audit and redacted timestamped transcripts |
 | [R17](../../docs/PRD.md) | 3 and 4 | explicit E.164 or approved contact discovery |
-| [R18](../../docs/PRD.md) | 0 and 5 | signed admission tested across concurrent deliveries in [inbound integration](../../tests/integration/inbound.test.ts); application live smoke pending |
-| [R19](../../docs/PRD.md) | 0 and 5 | acknowledged mute, session PIN, denial and durable owner task verified with [fixtures](../../tests/integration/inbound.test.ts); full live PIN isolation pending |
-| [R20](../../docs/PRD.md) | 5 | message with evidence, fixture sideband and private delegation denial in [inbound integration](../../tests/integration/inbound.test.ts); live pending |
-| [R21](../../docs/PRD.md) | 5 | verified outbound destination, explicit reference, and ambiguity fallback in [inbound integration](../../tests/integration/inbound.test.ts); live recognition pending |
+| [R18](../../docs/PRD.md) | 0 and 5 | signed admission tested across concurrent deliveries in [inbound integration](../../tests/integration/inbound.test.ts). Application live smoke is pending |
+| [R19](../../docs/PRD.md) | 0 and 5 | acknowledged mute, session PIN, denial and durable owner task verified with [fixtures](../../tests/integration/inbound.test.ts). Full live PIN isolation is pending |
+| [R20](../../docs/PRD.md) | 5 | message with evidence, fixture sideband and private delegation denial in [inbound integration](../../tests/integration/inbound.test.ts). Live acceptance is pending |
+| [R21](../../docs/PRD.md) | 5 | verified outbound destination, explicit reference, and ambiguity fallback in [inbound integration](../../tests/integration/inbound.test.ts). Live recognition is pending |
 | [R22](../../docs/PRD.md) | 0 and 3 | live DTMF evidence and bounded IVR logic |
 | [R23](../../docs/PRD.md) | 3 | separate transport evidence and call classification |
 | [R24](../../docs/PRD.md) | 3 | voicemail decision policy, controlled fixture |
@@ -52,7 +52,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R33](../../docs/PRD.md) | 4 | soft progress, hard deadline, cancellation, close and supersession tested |
 | [R34](../../docs/PRD.md) | 4 and 6 | live cross-call checkpoint verified for OpenRouter; missing Codex rollout recovery tested locally |
 | [R35](../../docs/PRD.md) | 4 and 5 | restricted caller executor and empty MCP list verified locally; expanded scoped tools pending |
-| [R36](../../docs/PRD.md) | 5 | protected owner task survives hangup and returns a fixture Codex result through REST; live pending |
+| [R36](../../docs/PRD.md) | 5 | protected owner task survives hangup and returns a fixture Codex result through REST. Live acceptance is pending |
 | [R37](../../docs/PRD.md) | 4 and 5 | profile schema, policies and overrides |
 | [R38](../../docs/PRD.md) | 0 and 5 | language switching and EN/RU/HY quality |
 | [R39](../../docs/PRD.md) | 4 | scoped external knowledge access |
@@ -62,12 +62,12 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R43](../../docs/PRD.md) | 1 and 6 | configuration narrowing and durable policy |
 | [R44](../../docs/PRD.md) | 4 and 6 | permission checks with least privilege |
 | [R45](../../docs/PRD.md) | 4 and 6 | exact dial approval, wrong client, concurrent approval, decline, expiry, cancellation and changed policy verified in [outbound integration](../../tests/integration/outbound.test.ts) |
-| [R46](../../docs/PRD.md) | 6 | signed status-only notifications, concurrent claims and stable-ID retries verified locally; canonical MCP and REST polling |
+| [R46](../../docs/PRD.md) | 6 | signed status-only notifications, concurrent claims and stable-ID retries verified locally. MCP and REST serve canonical polling |
 | [R47](../../docs/PRD.md) | 3 and 6 | active cancel, hangup and reconciliation |
 | [R48](../../docs/PRD.md) | 3 and 4 | validated result and provenance |
 | [R49](../../docs/PRD.md) | 1 and 2 | OpenAPI and shared application operations |
 | [R50](../../docs/PRD.md) | 2 and 7 | health, readiness and deployment surface |
-| [R51](../../docs/PRD.md) | 1 and 5 | legacy OAuth and REST bearer; raw signed ingress, stale and altered deliveries tested in [inbound integration](../../tests/integration/inbound.test.ts) |
+| [R51](../../docs/PRD.md) | 1 and 5 | legacy OAuth and REST bearer. Raw signed ingress, stale and altered deliveries tested in [inbound integration](../../tests/integration/inbound.test.ts) |
 | [R52](../../docs/PRD.md) | 2 and 7 | single-owner configuration and scoped identities |
 
 ## Architecture
@@ -84,7 +84,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R60](../../docs/architecture/ARCHITECTURE.md) | 3 and 6 | typed failure classification and retry decisions |
 | [R61](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | health, trace identifiers and bounded telemetry |
 | [R62](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | secret references, ingress and redaction |
-| [R63](../../docs/architecture/ARCHITECTURE.md) | 6 | 30-day provider receipt retention, bounded queue cleanup and terminal-task deletion with SIP replay tombstones; [restore procedure](../runbooks/restore-and-rollback.md) |
+| [R63](../../docs/architecture/ARCHITECTURE.md) | 6 | 30-day provider receipt retention, bounded queue cleanup and terminal-task deletion with SIP replay tombstones. [Restore procedure](../runbooks/restore-and-rollback.md) |
 | [R64](../../docs/architecture/ARCHITECTURE.md) | 4 and 5 | caller input provenance and runtime guards |
 | [R65](../../docs/architecture/ARCHITECTURE.md) | 0, 4 and 5 | real isolated App Server, audible Codex result and empty allowlist on resumed thread verified; broader owner scope pending |
 | [R66](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | reserve estimated cost, reconcile usage |
