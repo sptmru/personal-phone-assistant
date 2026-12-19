@@ -40,9 +40,9 @@ const completion = z.object({
 				message: z.object({
 					role: z.literal("assistant"),
 					content: z.string().max(4096).nullable().optional(),
-					tool_calls: z.array(call).max(1).optional(),
-					reasoning: z.string().optional(),
-					reasoning_details: z.array(z.json()).optional(),
+					tool_calls: z.array(call).max(1).nullish(),
+					reasoning: z.string().nullish(),
+					reasoning_details: z.array(z.json()).nullish(),
 				}),
 			}),
 		)
@@ -145,7 +145,6 @@ export class OpenRouterBackend implements ReasoningBackend {
 						? {
 								tools,
 								tool_choice: round === 0 ? "auto" : "none",
-								parallel_tool_calls: false,
 							}
 						: {}),
 					provider: {

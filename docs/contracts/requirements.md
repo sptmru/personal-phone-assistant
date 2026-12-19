@@ -44,9 +44,9 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R27](../../docs/PRD.md) | 5 | conditional carrier REFER with actual target confirmation |
 | [R28](../../docs/PRD.md) | 2 and 6 | cross-worker global and per-task capacity |
 | [R29](../../docs/PRD.md) | 3 and 4 | voice and reasoning responsibilities and action gateway |
-| [R30](../../docs/PRD.md) | 0 and 4 | Codex App Server resume and OpenRouter bounded tool calling verified offline; product-runtime inference pending |
+| [R30](../../docs/PRD.md) | 0 and 4 | live Codex inference and resume verified; real OpenRouter tool exchange verified separately, corrected handset path pending |
 | [R31](../../docs/PRD.md) | 4 | validated plans and permitted disclosure |
-| [R32](../../docs/PRD.md) | 0 and 4 | loopback sideband transcript context and correlated commentary verified; live Phase 4 call pending |
+| [R32](../../docs/PRD.md) | 0 and 4 | correlated commentary verified locally and in live Codex SIP; corrected OpenRouter handset acceptance pending |
 | [R33](../../docs/PRD.md) | 4 | soft progress, hard deadline, cancellation, close and supersession tested |
 | [R34](../../docs/PRD.md) | 4 and 6 | durable checkpoints, missing-rollout recovery and cross-call context verified offline |
 | [R35](../../docs/PRD.md) | 4 and 5 | restricted caller executor and empty MCP list verified locally; expanded scoped tools pending |
@@ -84,7 +84,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R62](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | secret references, ingress and redaction |
 | [R63](../../docs/architecture/ARCHITECTURE.md) | 6 | retention, deletion and backup behavior |
 | [R64](../../docs/architecture/ARCHITECTURE.md) | 4 and 5 | caller input provenance and runtime guards |
-| [R65](../../docs/architecture/ARCHITECTURE.md) | 0, 4 and 5 | real isolated App Server startup and empty MCP allowlist verified without inference; live runtime acceptance pending |
+| [R65](../../docs/architecture/ARCHITECTURE.md) | 0, 4 and 5 | real isolated App Server, audible Codex result and empty allowlist on resumed thread verified; broader owner scope pending |
 | [R66](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | reserve estimated cost, reconcile usage |
 | [R67](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | migration commands and isolated backup restore |
 | [R68](../../docs/architecture/ARCHITECTURE.md) | 1 and 2 | domain context map and dependency rules |

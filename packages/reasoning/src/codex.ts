@@ -105,7 +105,6 @@ async function isolatedHome(settings: CodexSettings) {
 	const forbiddenEntries = new Set([
 		"agents.md",
 		"agents.override.md",
-		"skills",
 		"rules",
 		"plugins",
 		"hooks",
@@ -120,6 +119,22 @@ async function isolatedHome(settings: CodexSettings) {
 		)
 			throw new Error("Unexpected content in dedicated Codex home");
 	}
+	// Codex populates skills/.system even in a credential-only profile.
+	// Bundled skills are disabled below. Refuse any additional profile skills.
+	const skills = join(home, "skills");
+	const generated = await readdir(skills, { withFileTypes: true }).catch(
+		(error: NodeJS.ErrnoException) => {
+			if (error.code !== "ENOENT") throw error;
+			return [];
+		},
+	);
+	if (
+		generated.some((entry) => entry.name !== ".system" || !entry.isDirectory())
+	)
+		throw new Error(
+			"Custom skills are unavailable in the dedicated Codex profile",
+		);
+
 	const config = join(home, "config.toml");
 	const configInfo = await lstat(config).catch(
 		(error: NodeJS.ErrnoException) => {
@@ -161,6 +176,8 @@ export class CodexBackend implements ReasoningBackend {
 			'sandbox_mode="read-only"',
 			'web_search="disabled"',
 			"mcp_servers={}",
+			"skills.bundled.enabled=false",
+			"skills.include_instructions=false",
 			"sandbox_workspace_write.network_access=false",
 			'shell_environment_policy.inherit="none"',
 			...disabledFeatures.map((feature) => `features.${feature}=false`),
@@ -207,7 +224,7 @@ export class CodexBackend implements ReasoningBackend {
 
 	async checkReady() {
 		try {
-			await this.connect(AbortSignal.timeout(6000));
+			await this.connect(AbortSignal.timeout(15_000));
 		} finally {
 			await this.close();
 		}

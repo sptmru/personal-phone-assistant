@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -16,6 +16,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   const reply = (result) => send({ id, result });
   switch (method) {
     case "initialize":
+      mkdirSync(join(process.env.CODEX_HOME, "skills", ".system"), { recursive: true });
       reply({ userAgent: "ppa_v2/0.179.0 fixture", codexHome: process.env.CODEX_HOME });
       break;
     case "account/read":

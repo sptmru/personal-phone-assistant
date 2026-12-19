@@ -1,4 +1,11 @@
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	mkdir,
+	mkdtemp,
+	readFile,
+	rm,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,6 +70,9 @@ test("App Server correlates the current turn, resumes after exit, and interrupts
 			backend.run(input, "missing-thread", AbortSignal.timeout(6000)),
 		).resolves.toEqual(first);
 		await backend.close();
+		await mkdir(join(home, "skills", "custom"));
+		await expect(backend.checkReady()).rejects.toThrow("Custom skills");
+		await rm(join(home, "skills", "custom"), { recursive: true });
 		await writeFile(
 			join(home, "config.toml"),
 			'[mcp_servers.unscoped]\ncommand="fixture"\n',
@@ -145,6 +155,9 @@ test("OpenRouter receives one scoped tool reply and preserves its reasoning enve
 								finish_reason: "stop",
 								message: {
 									role: "assistant",
+									reasoning: null,
+									reasoning_details: null,
+									tool_calls: null,
 									content: JSON.stringify({
 										evidence_id: "evidence-fixture",
 										quote: "Thursday is open.",
