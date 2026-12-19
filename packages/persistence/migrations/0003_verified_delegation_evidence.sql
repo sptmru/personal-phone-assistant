@@ -1,0 +1,1 @@
+ALTER TABLE "delegations" ADD COLUMN "evidence_segment_id" uuid;

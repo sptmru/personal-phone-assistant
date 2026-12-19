@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Phone assistant profiles and trunks",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["profiles", "trunks"],
+  "properties": {
+    "profiles": { "type": "array", "items": { "$ref": "#/$defs/profile" } },
+    "trunks": { "type": "array", "items": { "$ref": "#/$defs/trunk" } }
+  },
+  "$defs": {
+    "e164": { "type": "string", "pattern": "^[+][1-9][0-9]{6,14}$" },
+    "secretRef": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]+$" },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_calls": { "type": "integer", "minimum": 1 },
+        "max_concurrent_calls": { "type": "integer", "minimum": 1 },
+        "max_call_duration_seconds": { "type": "integer", "minimum": 1 },
+        "max_active_seconds": { "type": "integer", "minimum": 1 },
+        "max_calendar_seconds": { "type": "integer", "minimum": 1 },
+        "max_retries_per_number": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "voice", "language", "reasoning_backend", "prompt_ref", "tool_allowlist"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "voice": { "type": "string", "minLength": 1 },
+        "language": { "type": "string", "minLength": 1 },
+        "reasoning_backend": { "enum": ["native", "codex", "openrouter"] },
+        "prompt_ref": { "type": "string", "minLength": 1 },
+        "tool_allowlist": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "autonomy": { "enum": ["autonomous", "supervised", "single_call"] },
+        "voicemail": { "enum": ["leave_message", "skip", "decide"] },
+        "limits": { "$ref": "#/$defs/limits" }
+      }
+    },
+    "inboundRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["did", "mode", "profile"],
+      "properties": {
+        "did": { "$ref": "#/$defs/e164" },
+        "mode": { "enum": ["assistant", "task", "owner", "reject"] },
+        "profile": { "type": "string", "minLength": 1 }
+      }
+    },
+    "trunk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "provider_url", "caller_number", "digest_username_ref", "digest_password_ref", "inbound_routes", "capabilities"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "provider_url": { "type": "string", "pattern": "^sips:" },
+        "caller_number": { "$ref": "#/$defs/e164" },
+        "digest_username_ref": { "$ref": "#/$defs/secretRef" },
+        "digest_password_ref": { "$ref": "#/$defs/secretRef" },
+        "inbound_routes": { "type": "array", "items": { "$ref": "#/$defs/inboundRoute" } },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["inbound", "outbound", "dtmf", "refer"],
+          "properties": {
+            "inbound": { "type": "boolean" },
+            "outbound": { "type": "boolean" },
+            "dtmf": { "type": "boolean" },
+            "refer": { "type": "boolean" }
+          }
+        }
+      }
+    }
+  }
+}

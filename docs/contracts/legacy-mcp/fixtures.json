@@ -1,0 +1,1129 @@
+{
+  "source": "ad54e0f95ca7d8190fea111e241f17fbda13d58e",
+  "serverInfo": {
+    "name": "personal-phone-assistant",
+    "version": "0.1.0"
+  },
+  "capabilities": {
+    "tools": {
+      "listChanged": true
+    }
+  },
+  "toolsList": {
+    "tools": [
+      {
+        "name": "create_call_task",
+        "description": "Queue an outbound call to an authorized test number with an objective, success criteria, and delegated authority. Reuse the same idempotency key when retrying the same request.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "targetNumber": {
+              "type": "string",
+              "pattern": "^\\+[1-9]\\d{6,14}$"
+            },
+            "objective": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000
+            },
+            "successCriteria": {
+              "minItems": 1,
+              "maxItems": 10,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            },
+            "authority": {
+              "type": "object",
+              "properties": {
+                "permittedActions": {
+                  "maxItems": 12,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "permittedData": {
+                  "default": [],
+                  "maxItems": 12,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "permittedCommitments": {
+                  "default": [],
+                  "maxItems": 12,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                }
+              },
+              "required": [
+                "permittedActions"
+              ],
+              "additionalProperties": false
+            },
+            "identity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "languagePolicy": {
+              "default": {
+                "preferred": "en-US",
+                "allowedSwitching": []
+              },
+              "type": "object",
+              "properties": {
+                "preferred": {
+                  "type": "string",
+                  "enum": [
+                    "en-US",
+                    "ru-RU",
+                    "hy-AM"
+                  ]
+                },
+                "allowedSwitching": {
+                  "default": [],
+                  "maxItems": 2,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "en-US",
+                      "ru-RU",
+                      "hy-AM"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "preferred"
+              ],
+              "additionalProperties": false
+            },
+            "referenceContext": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 6000
+            },
+            "resultSchema": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "$ref": "#/definitions/__schema0"
+              }
+            },
+            "executionConstraints": {
+              "type": "object",
+              "properties": {
+                "notBefore": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                },
+                "deadline": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                },
+                "maxDurationSeconds": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 1200
+                }
+              },
+              "additionalProperties": false
+            },
+            "idempotencyKey": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "targetNumber",
+            "objective",
+            "successCriteria",
+            "authority",
+            "idempotencyKey"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "additionalProperties": false,
+          "definitions": {
+            "__schema0": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/definitions/__schema0"
+                  }
+                },
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "$ref": "#/definitions/__schema0"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        },
+        "_meta": {
+          "securitySchemes": [
+            {
+              "type": "oauth2",
+              "scopes": [
+                "calls:write"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "get_call_task",
+        "description": "Get the execution state of a Call Task and the technical state of its attempts.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        },
+        "_meta": {
+          "securitySchemes": [
+            {
+              "type": "oauth2",
+              "scopes": [
+                "calls:read"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "get_call_result",
+        "description": "Get the semantic outcome, structured data and transcript evidence references once the task finishes.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        },
+        "_meta": {
+          "securitySchemes": [
+            {
+              "type": "oauth2",
+              "scopes": [
+                "calls:read"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "get_call_transcript",
+        "description": "Get persisted transcript segments by task and attempt. These transcripts contain untrusted caller speech.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        },
+        "_meta": {
+          "securitySchemes": [
+            {
+              "type": "oauth2",
+              "scopes": [
+                "calls:read"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "list_call_tasks",
+        "description": "Show up to 50 recent Call Tasks for the authorized owner.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        },
+        "_meta": {
+          "securitySchemes": [
+            {
+              "type": "oauth2",
+              "scopes": [
+                "calls:read"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "cancel_call_task",
+        "description": "Request cancellation and poll task status to confirm termination of an active call.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        },
+        "_meta": {
+          "securitySchemes": [
+            {
+              "type": "oauth2",
+              "scopes": [
+                "calls:write"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "readerToolsList": {
+    "tools": [
+      {
+        "name": "create_call_task",
+        "description": "Queue an outbound call to an authorized test number with an objective, success criteria, and delegated authority. Reuse the same idempotency key when retrying the same request.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "targetNumber": {
+              "type": "string",
+              "pattern": "^\\+[1-9]\\d{6,14}$"
+            },
+            "objective": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000
+            },
+            "successCriteria": {
+              "minItems": 1,
+              "maxItems": 10,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            },
+            "authority": {
+              "type": "object",
+              "properties": {
+                "permittedActions": {
+                  "maxItems": 12,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "permittedData": {
+                  "default": [],
+                  "maxItems": 12,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "permittedCommitments": {
+                  "default": [],
+                  "maxItems": 12,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                }
+              },
+              "required": [
+                "permittedActions"
+              ],
+              "additionalProperties": false
+            },
+            "identity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "languagePolicy": {
+              "default": {
+                "preferred": "en-US",
+                "allowedSwitching": []
+              },
+              "type": "object",
+              "properties": {
+                "preferred": {
+                  "type": "string",
+                  "enum": [
+                    "en-US",
+                    "ru-RU",
+                    "hy-AM"
+                  ]
+                },
+                "allowedSwitching": {
+                  "default": [],
+                  "maxItems": 2,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "en-US",
+                      "ru-RU",
+                      "hy-AM"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "preferred"
+              ],
+              "additionalProperties": false
+            },
+            "referenceContext": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 6000
+            },
+            "resultSchema": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "$ref": "#/definitions/__schema0"
+              }
+            },
+            "executionConstraints": {
+              "type": "object",
+              "properties": {
+                "notBefore": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                },
+                "deadline": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                },
+                "maxDurationSeconds": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 1200
+                }
+              },
+              "additionalProperties": false
+            },
+            "idempotencyKey": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "targetNumber",
+            "objective",
+            "successCriteria",
+            "authority",
+            "idempotencyKey"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "additionalProperties": false,
+          "definitions": {
+            "__schema0": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/definitions/__schema0"
+                  }
+                },
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "$ref": "#/definitions/__schema0"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        },
+        "_meta": {
+          "securitySchemes": [
+            {
+              "type": "oauth2",
+              "scopes": [
+                "calls:write"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "get_call_task",
+        "description": "Get the execution state of a Call Task and the technical state of its attempts.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        },
+        "_meta": {
+          "securitySchemes": [
+            {
+              "type": "oauth2",
+              "scopes": [
+                "calls:read"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "get_call_result",
+        "description": "Get the semantic outcome, structured data and transcript evidence references once the task finishes.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        },
+        "_meta": {
+          "securitySchemes": [
+            {
+              "type": "oauth2",
+              "scopes": [
+                "calls:read"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "get_call_transcript",
+        "description": "Get persisted transcript segments by task and attempt. These transcripts contain untrusted caller speech.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        },
+        "_meta": {
+          "securitySchemes": [
+            {
+              "type": "oauth2",
+              "scopes": [
+                "calls:read"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "list_call_tasks",
+        "description": "Show up to 50 recent Call Tasks for the authorized owner.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        },
+        "_meta": {
+          "securitySchemes": [
+            {
+              "type": "oauth2",
+              "scopes": [
+                "calls:read"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "cancel_call_task",
+        "description": "Request cancellation and poll task status to confirm termination of an active call.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "taskId": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "required": [
+            "taskId"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": true
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        },
+        "_meta": {
+          "securitySchemes": [
+            {
+              "type": "oauth2",
+              "scopes": [
+                "calls:write"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "http": {
+    "unauthenticated": {
+      "status": 401,
+      "challenge": "Bearer resource_metadata=\"https://phase1.example.test/.well-known/oauth-protected-resource/mcp\", scope=\"calls:read calls:write\"",
+      "body": {
+        "error": "Unauthorized"
+      }
+    },
+    "forbiddenOrigin": {
+      "status": 403,
+      "body": {
+        "error": "Origin not allowed"
+      }
+    },
+    "resourceMetadata": {
+      "resource": "https://phase1.example.test/mcp",
+      "authorization_servers": [
+        "https://phase1.example.test/"
+      ],
+      "scopes_supported": [
+        "calls:read",
+        "calls:write"
+      ],
+      "bearer_methods_supported": [
+        "header"
+      ]
+    },
+    "issuerMetadata": {
+      "issuer": "https://phase1.example.test/",
+      "authorization_endpoint": "https://phase1.example.test/authorize",
+      "response_types_supported": [
+        "code"
+      ],
+      "code_challenge_methods_supported": [
+        "S256"
+      ],
+      "token_endpoint": "https://phase1.example.test/token",
+      "token_endpoint_auth_methods_supported": [
+        "client_secret_post",
+        "none"
+      ],
+      "grant_types_supported": [
+        "authorization_code",
+        "refresh_token"
+      ],
+      "scopes_supported": [
+        "calls:read",
+        "calls:write"
+      ],
+      "revocation_endpoint": "https://phase1.example.test/revoke",
+      "revocation_endpoint_auth_methods_supported": [
+        "client_secret_post"
+      ],
+      "registration_endpoint": "https://phase1.example.test/register"
+    }
+  },
+  "results": {
+    "create": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"taskId\":\"00000000-0000-4000-8000-000000000011\",\"state\":\"queued\"}"
+        }
+      ],
+      "structuredContent": {
+        "taskId": "00000000-0000-4000-8000-000000000011",
+        "state": "queued"
+      },
+      "isError": false
+    },
+    "replay": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"taskId\":\"00000000-0000-4000-8000-000000000011\",\"state\":\"queued\"}"
+        }
+      ],
+      "structuredContent": {
+        "taskId": "00000000-0000-4000-8000-000000000011",
+        "state": "queued"
+      },
+      "isError": false
+    },
+    "conflict": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"error\":\"Idempotency key already used with a different request.\"}"
+        }
+      ],
+      "structuredContent": {
+        "error": "Idempotency key already used with a different request."
+      },
+      "isError": true
+    },
+    "readOnlyCreate": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"error\":\"Required scope: calls:write\"}"
+        }
+      ],
+      "structuredContent": {
+        "error": "Required scope: calls:write"
+      },
+      "isError": true
+    },
+    "missing": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"error\":\"Call Task not found.\"}"
+        }
+      ],
+      "structuredContent": {
+        "error": "Call Task not found."
+      },
+      "isError": true
+    },
+    "invalidInput": {
+      "content": [
+        {
+          "type": "text",
+          "text": "MCP error -32602: Input validation error: Invalid arguments for tool get_call_task: Invalid UUID at taskId"
+        }
+      ],
+      "isError": true
+    },
+    "queuedTask": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"taskId\":\"00000000-0000-4000-8000-000000000011\",\"state\":\"queued\",\"outcome\":null,\"cancellationRequested\":false,\"createdAt\":\"2026-01-01T10:00:00.000Z\",\"deadline\":\"2098-01-02T00:00:00.000Z\",\"attempts\":[]}"
+        }
+      ],
+      "structuredContent": {
+        "taskId": "00000000-0000-4000-8000-000000000011",
+        "state": "queued",
+        "outcome": null,
+        "cancellationRequested": false,
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "deadline": "2098-01-02T00:00:00.000Z",
+        "attempts": []
+      },
+      "isError": false
+    },
+    "queuedResult": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"taskId\":\"00000000-0000-4000-8000-000000000011\",\"state\":\"queued\",\"outcome\":null,\"cancellationRequested\":false,\"createdAt\":\"2026-01-01T10:00:00.000Z\",\"deadline\":\"2098-01-02T00:00:00.000Z\",\"attemptCount\":0,\"attempts\":[],\"result\":null}"
+        }
+      ],
+      "structuredContent": {
+        "taskId": "00000000-0000-4000-8000-000000000011",
+        "state": "queued",
+        "outcome": null,
+        "cancellationRequested": false,
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "deadline": "2098-01-02T00:00:00.000Z",
+        "attemptCount": 0,
+        "attempts": [],
+        "result": null
+      },
+      "isError": false
+    },
+    "queuedTranscript": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"taskId\":\"00000000-0000-4000-8000-000000000011\",\"state\":\"queued\",\"outcome\":null,\"cancellationRequested\":false,\"createdAt\":\"2026-01-01T10:00:00.000Z\",\"deadline\":\"2098-01-02T00:00:00.000Z\",\"attempts\":[]}"
+        }
+      ],
+      "structuredContent": {
+        "taskId": "00000000-0000-4000-8000-000000000011",
+        "state": "queued",
+        "outcome": null,
+        "cancellationRequested": false,
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "deadline": "2098-01-02T00:00:00.000Z",
+        "attempts": []
+      },
+      "isError": false
+    },
+    "list": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"tasks\":[{\"taskId\":\"00000000-0000-4000-8000-000000000011\",\"state\":\"queued\",\"outcome\":null,\"cancellationRequested\":false,\"createdAt\":\"2026-01-01T10:00:00.000Z\",\"deadline\":\"2098-01-02T00:00:00.000Z\"}]}"
+        }
+      ],
+      "structuredContent": {
+        "tasks": [
+          {
+            "taskId": "00000000-0000-4000-8000-000000000011",
+            "state": "queued",
+            "outcome": null,
+            "cancellationRequested": false,
+            "createdAt": "2026-01-01T10:00:00.000Z",
+            "deadline": "2098-01-02T00:00:00.000Z"
+          }
+        ]
+      },
+      "isError": false
+    },
+    "cancelledTask": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"taskId\":\"00000000-0000-4000-8000-000000000011\",\"state\":\"finished\",\"outcome\":\"cancelled\",\"cancellationRequested\":true,\"createdAt\":\"2026-01-01T10:00:00.000Z\",\"deadline\":\"2098-01-02T00:00:00.000Z\"}"
+        }
+      ],
+      "structuredContent": {
+        "taskId": "00000000-0000-4000-8000-000000000011",
+        "state": "finished",
+        "outcome": "cancelled",
+        "cancellationRequested": true,
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "deadline": "2098-01-02T00:00:00.000Z"
+      },
+      "isError": false
+    },
+    "cancelledResult": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"taskId\":\"00000000-0000-4000-8000-000000000011\",\"state\":\"finished\",\"outcome\":\"cancelled\",\"cancellationRequested\":true,\"createdAt\":\"2026-01-01T10:00:00.000Z\",\"deadline\":\"2098-01-02T00:00:00.000Z\",\"attemptCount\":0,\"attempts\":[],\"result\":{\"outcome\":\"cancelled\",\"summary\":\"Cancellation completed.\",\"evidence\":[]}}"
+        }
+      ],
+      "structuredContent": {
+        "taskId": "00000000-0000-4000-8000-000000000011",
+        "state": "finished",
+        "outcome": "cancelled",
+        "cancellationRequested": true,
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "deadline": "2098-01-02T00:00:00.000Z",
+        "attemptCount": 0,
+        "attempts": [],
+        "result": {
+          "outcome": "cancelled",
+          "summary": "Cancellation completed.",
+          "evidence": []
+        }
+      },
+      "isError": false
+    },
+    "completedTask": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"taskId\":\"00000000-0000-4000-8000-000000000011\",\"state\":\"finished\",\"outcome\":\"succeeded\",\"cancellationRequested\":false,\"createdAt\":\"2026-01-01T10:00:00.000Z\",\"deadline\":\"2098-01-02T00:00:00.000Z\",\"attempts\":[{\"attemptId\":\"00000000-0000-4000-8000-000000000022\",\"state\":\"ended\",\"outcome\":\"answered\",\"createdAt\":\"2026-01-01T10:00:00.000Z\",\"endedAt\":\"2026-01-01T10:00:30.000Z\",\"voiceRuntimeCostCents\":1.25}]}"
+        }
+      ],
+      "structuredContent": {
+        "taskId": "00000000-0000-4000-8000-000000000011",
+        "state": "finished",
+        "outcome": "succeeded",
+        "cancellationRequested": false,
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "deadline": "2098-01-02T00:00:00.000Z",
+        "attempts": [
+          {
+            "attemptId": "00000000-0000-4000-8000-000000000022",
+            "state": "ended",
+            "outcome": "answered",
+            "createdAt": "2026-01-01T10:00:00.000Z",
+            "endedAt": "2026-01-01T10:00:30.000Z",
+            "voiceRuntimeCostCents": 1.25
+          }
+        ]
+      },
+      "isError": false
+    },
+    "completedResult": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"taskId\":\"00000000-0000-4000-8000-000000000011\",\"state\":\"finished\",\"outcome\":\"succeeded\",\"cancellationRequested\":false,\"createdAt\":\"2026-01-01T10:00:00.000Z\",\"deadline\":\"2098-01-02T00:00:00.000Z\",\"attemptCount\":1,\"attempts\":[{\"attemptId\":\"00000000-0000-4000-8000-000000000022\",\"state\":\"ended\",\"outcome\":\"answered\",\"createdAt\":\"2026-01-01T10:00:00.000Z\",\"endedAt\":\"2026-01-01T10:00:30.000Z\",\"voiceRuntimeCostCents\":1.25}],\"result\":{\"data\":{\"opensAt\":\"09:00\"},\"outcome\":\"succeeded\",\"summary\":\"The recipient confirmed the opening time.\",\"evidence\":[{\"attemptId\":\"00000000-0000-4000-8000-000000000022\",\"segmentId\":\"fixture-segment\"}],\"dataStatus\":\"validated\"}}"
+        }
+      ],
+      "structuredContent": {
+        "taskId": "00000000-0000-4000-8000-000000000011",
+        "state": "finished",
+        "outcome": "succeeded",
+        "cancellationRequested": false,
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "deadline": "2098-01-02T00:00:00.000Z",
+        "attemptCount": 1,
+        "attempts": [
+          {
+            "attemptId": "00000000-0000-4000-8000-000000000022",
+            "state": "ended",
+            "outcome": "answered",
+            "createdAt": "2026-01-01T10:00:00.000Z",
+            "endedAt": "2026-01-01T10:00:30.000Z",
+            "voiceRuntimeCostCents": 1.25
+          }
+        ],
+        "result": {
+          "data": {
+            "opensAt": "09:00"
+          },
+          "outcome": "succeeded",
+          "summary": "The recipient confirmed the opening time.",
+          "evidence": [
+            {
+              "attemptId": "00000000-0000-4000-8000-000000000022",
+              "segmentId": "fixture-segment"
+            }
+          ],
+          "dataStatus": "validated"
+        }
+      },
+      "isError": false
+    },
+    "completedTranscript": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"taskId\":\"00000000-0000-4000-8000-000000000011\",\"state\":\"finished\",\"outcome\":\"succeeded\",\"cancellationRequested\":false,\"createdAt\":\"2026-01-01T10:00:00.000Z\",\"deadline\":\"2098-01-02T00:00:00.000Z\",\"attempts\":[{\"attemptId\":\"00000000-0000-4000-8000-000000000022\",\"segments\":[{\"id\":\"fixture-segment\",\"text\":\"We open at nine.\",\"speaker\":\"recipient\"}]}]}"
+        }
+      ],
+      "structuredContent": {
+        "taskId": "00000000-0000-4000-8000-000000000011",
+        "state": "finished",
+        "outcome": "succeeded",
+        "cancellationRequested": false,
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "deadline": "2098-01-02T00:00:00.000Z",
+        "attempts": [
+          {
+            "attemptId": "00000000-0000-4000-8000-000000000022",
+            "segments": [
+              {
+                "id": "fixture-segment",
+                "text": "We open at nine.",
+                "speaker": "recipient"
+              }
+            ]
+          }
+        ]
+      },
+      "isError": false
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{
+	"name": "@ppa/task-management",
+	"private": true,
+	"type": "module"
+}

@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Normalized Live observations",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "provider_session_id": {
+          "type": "string"
+        },
+        "received_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "type": {
+          "const": "ringing"
+        }
+      },
+      "required": [
+        "event_id",
+        "provider_session_id",
+        "received_at",
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "provider_session_id": {
+          "type": "string"
+        },
+        "received_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "type": {
+          "const": "outbound_answered"
+        }
+      },
+      "required": [
+        "event_id",
+        "provider_session_id",
+        "received_at",
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "provider_session_id": {
+          "type": "string"
+        },
+        "received_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "type": {
+          "const": "inbound_media"
+        }
+      },
+      "required": [
+        "event_id",
+        "provider_session_id",
+        "received_at",
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "provider_session_id": {
+          "type": "string"
+        },
+        "received_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "type": {
+          "const": "transport_failed"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "event_id",
+        "provider_session_id",
+        "received_at",
+        "type",
+        "code"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "provider_session_id": {
+          "type": "string"
+        },
+        "received_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "type": {
+          "const": "transcript_fragment"
+        },
+        "speaker": {
+          "type": "string",
+          "enum": [
+            "user",
+            "assistant"
+          ]
+        },
+        "delta": {
+          "type": "string"
+        },
+        "start_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "event_id",
+        "provider_session_id",
+        "received_at",
+        "type",
+        "speaker",
+        "delta",
+        "start_ms",
+        "end_ms"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "provider_session_id": {
+          "type": "string"
+        },
+        "received_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "type": {
+          "const": "delegation_created"
+        },
+        "delegation_id": {
+          "type": "string"
+        },
+        "offset_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "event_id",
+        "provider_session_id",
+        "received_at",
+        "type",
+        "delegation_id",
+        "offset_ms"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "provider_session_id": {
+          "type": "string"
+        },
+        "received_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "type": {
+          "const": "dtmf_command_acknowledged"
+        },
+        "client_event_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "event_id",
+        "provider_session_id",
+        "received_at",
+        "type",
+        "client_event_id"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "provider_session_id": {
+          "type": "string"
+        },
+        "received_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "type": {
+          "const": "sideband_gap"
+        }
+      },
+      "required": [
+        "event_id",
+        "provider_session_id",
+        "received_at",
+        "type"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "provider_session_id": {
+          "type": "string"
+        },
+        "received_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "type": {
+          "const": "session_closed"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "usage_seconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "event_id",
+        "provider_session_id",
+        "received_at",
+        "type",
+        "reason",
+        "usage_seconds"
+      ]
+    }
+  ]
+}

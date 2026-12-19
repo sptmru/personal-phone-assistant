@@ -1,8 +1,9 @@
-/node_modules/
-/dist/
-/.env
-/.env.*
-!/.env.example
-/.codex-runtime/
-
-__pycache__/
+node_modules
+dist/
+coverage/
+.local-npm-cache/
+.local-tools/
+.env
+.env.*
+!.env.example
+spikes/.legacy-contract.*/

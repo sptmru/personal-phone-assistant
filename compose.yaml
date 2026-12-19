@@ -1,46 +1,44 @@
+x-service: &service
+  image: ppa-v2:local
+  build: .
+  init: true
+  environment: &runtime
+    DATABASE_URL: postgresql://ppa:${POSTGRES_PASSWORD:?Set a URL-safe POSTGRES_PASSWORD}@postgres:5432/ppa
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+
+x-outbound: &outbound
+  APP_MODE: ${APP_MODE:-disabled}
+  ENABLE_OUTBOUND: ${ENABLE_OUTBOUND:-false}
+  ENABLE_CODEX_REASONING: ${ENABLE_CODEX_REASONING:-false}
+  ENABLE_OPENROUTER_REASONING: ${ENABLE_OPENROUTER_REASONING:-false}
+  OUTBOUND_LIVE_MAX_CALLS_PER_TASK: ${OUTBOUND_LIVE_MAX_CALLS_PER_TASK:-1}
+  OUTBOUND_ALLOWED_NUMBERS: ${OUTBOUND_ALLOWED_NUMBERS:-[]}
+  OUTBOUND_MAX_DURATION_SECONDS: ${OUTBOUND_MAX_DURATION_SECONDS:-120}
+
 services:
-  db:
-    image: postgres:17-alpine
+  postgres:
+    image: postgres:16-alpine
     environment:
-      POSTGRES_DB: phone_assistant
-      POSTGRES_USER: phone_assistant
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-only-change-me}
+      POSTGRES_USER: ppa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a URL-safe POSTGRES_PASSWORD}
+      POSTGRES_DB: ppa
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - database:/var/lib/postgresql/data
     healthcheck:
-      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U phone_assistant -d phone_assistant]
+      test: ["CMD", "pg_isready", "-U", "ppa", "-d", "ppa"]
       interval: 2s
       timeout: 2s
       retries: 20
-    restart: unless-stopped
-
+  migrate:
+    <<: *service
+    command: ["node", "dist/packages/persistence/src/migrate.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
   api:
-    networks: [default, voice]
-    build:
-      context: .
-      target: app
+    <<: *service
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgres://phone_assistant:local-only-change-me@db:5432/phone_assistant}
-      HTTP_PORT: ${HTTP_PORT:-8080}
-      ENABLE_OUTBOUND: ${ENABLE_OUTBOUND:-false}
-      VOICE_RUNTIME: ${VOICE_RUNTIME:-livekit}
-      REASONING_PROVIDER: ${REASONING_PROVIDER:-codex}
-      ENABLE_INBOUND: ${ENABLE_INBOUND:-false}
-      LIVEKIT_URL: ${LIVEKIT_URL:-http://livekit:7880}
-      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
-      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
-      LIVEKIT_AGENT_TOKEN_SECRET: ${LIVEKIT_AGENT_TOKEN_SECRET:-}
-      LIVEKIT_OUTBOUND_TRUNK_ID: ${LIVEKIT_OUTBOUND_TRUNK_ID:-}
-      LIVEKIT_VOICE_PROFILES: ${LIVEKIT_VOICE_PROFILES:-}
-      LIVEKIT_RING_SECONDS: ${LIVEKIT_RING_SECONDS:-25}
-      VOICE_OPENROUTER_MODEL: ${VOICE_OPENROUTER_MODEL:-}
-      OUTBOUND_ALLOWED_NUMBERS: ${OUTBOUND_ALLOWED_NUMBERS:-[]}
-      OUTBOUND_MAX_DURATION_SECONDS: ${OUTBOUND_MAX_DURATION_SECONDS:-120}
-      DEFAULT_IDENTITY: ${DEFAULT_IDENTITY:-}
-      CARRIER_LABEL: ${CARRIER_LABEL:-twilio-sip}
-      SIP_FROM_NUMBER: ${SIP_FROM_NUMBER:-}
-      RETELL_API_KEY: ${RETELL_API_KEY:-}
-      RETELL_AGENT_PROFILES: ${RETELL_AGENT_PROFILES:-{}}
+      <<: [*runtime, *outbound]
       MCP_CLIENTS: ${MCP_CLIENTS:-[]}
       MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
       MCP_OAUTH_APPROVAL_HASH: ${MCP_OAUTH_APPROVAL_HASH:-}
@@ -48,169 +46,38 @@ services:
       MCP_OAUTH_JWKS_URL: ${MCP_OAUTH_JWKS_URL:-}
       MCP_OAUTH_OWNER_SUB: ${MCP_OAUTH_OWNER_SUB:-}
       MCP_OAUTH_CLIENT_IDS: ${MCP_OAUTH_CLIENT_IDS:-[]}
-      CONSULT_BLOCKING_MS: ${CONSULT_BLOCKING_MS:-10000}
-      CONSULT_BACKGROUND_MS: ${CONSULT_BACKGROUND_MS:-30000}
-      CODEX_HOME: /var/lib/ppa-codex
-      CODEX_MODEL: ${CODEX_MODEL:-}
-    ports:
-      - '${HTTP_BIND_ADDRESS:-127.0.0.1}:${HTTP_PORT:-8080}:${HTTP_PORT:-8080}'
+      HTTP_HOST: 0.0.0.0
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${PPA_HTTP_PORT:-18080}:8080"
     healthcheck:
-      test: [CMD, node, -e, 'fetch("http://127.0.0.1:" + process.env.HTTP_PORT + "/healthz").then(response => { process.exitCode = response.ok ? 0 : 1 }).catch(() => { process.exitCode = 1 })']
-      interval: 5s
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
       timeout: 2s
-      retries: 10
-    restart: unless-stopped
-
+      retries: 20
   worker:
-    networks: [default, voice]
-    build:
-      context: .
-      target: worker
-    init: true
-    stop_grace_period: 80s
-    environment:
-      DATABASE_URL: ${DATABASE_URL:-postgres://phone_assistant:local-only-change-me@db:5432/phone_assistant}
-      ENABLE_OUTBOUND: ${ENABLE_OUTBOUND:-false}
-      VOICE_RUNTIME: ${VOICE_RUNTIME:-livekit}
-      REASONING_PROVIDER: ${REASONING_PROVIDER:-codex}
-      ENABLE_INBOUND: ${ENABLE_INBOUND:-false}
-      LIVEKIT_URL: ${LIVEKIT_URL:-http://livekit:7880}
-      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
-      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
-      LIVEKIT_AGENT_TOKEN_SECRET: ${LIVEKIT_AGENT_TOKEN_SECRET:-}
-      LIVEKIT_OUTBOUND_TRUNK_ID: ${LIVEKIT_OUTBOUND_TRUNK_ID:-}
-      LIVEKIT_VOICE_PROFILES: ${LIVEKIT_VOICE_PROFILES:-}
-      LIVEKIT_RING_SECONDS: ${LIVEKIT_RING_SECONDS:-25}
-      VOICE_OPENROUTER_MODEL: ${VOICE_OPENROUTER_MODEL:-}
-      OUTBOUND_ALLOWED_NUMBERS: ${OUTBOUND_ALLOWED_NUMBERS:-[]}
-      SIP_FROM_NUMBER: ${SIP_FROM_NUMBER:-}
-      RETELL_API_KEY: ${RETELL_API_KEY:-}
-      RETELL_AGENT_PROFILES: ${RETELL_AGENT_PROFILES:-{}}
-      CODEX_MODEL: ${CODEX_MODEL:-}
-    volumes:
-      - codex_state:/var/lib/ppa-codex
-    depends_on:
-      db:
-        condition: service_healthy
-    restart: unless-stopped
-
-  redis:
-    profiles: [voice]
-    image: redis:7.4.10-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
-    networks: [livekit_backplane]
-    command: [redis-server, --appendonly, 'yes']
-    volumes:
-      - livekit_redis_data:/data
-    healthcheck:
-      test: [CMD, redis-cli, ping]
-      interval: 3s
-      timeout: 2s
-      retries: 10
-    restart: unless-stopped
-
-  livekit:
-    profiles: [voice]
-    networks: [voice, livekit_backplane]
-    image: livekit/livekit-server:v1.14.1@sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c
-    environment:
-      LIVEKIT_CONFIG: |
-        port: 7880
-        rtc:
-          tcp_port: 7881
-          udp_port: 7882
-          use_external_ip: false
-        redis:
-          address: redis:6379
-        keys:
-          "${LIVEKIT_API_KEY:-}": "${LIVEKIT_API_SECRET:-}"
-        webhook:
-          api_key: "${LIVEKIT_API_KEY:-}"
-          urls: [http://api:8081/webhooks/livekit]
-        logging:
-          level: warn
-    depends_on:
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:7880/']
-      interval: 5s
-      timeout: 2s
-      retries: 10
-    restart: unless-stopped
-
-  sip:
-    profiles: [voice]
-    networks: [voice, livekit_backplane]
-    build:
-      context: .
-      target: sip
-    environment:
-      SIP_CONFIG_BODY: |
-        api_key: "${LIVEKIT_API_KEY:-}"
-        api_secret: "${LIVEKIT_API_SECRET:-}"
-        ws_url: ws://livekit:7880
-        redis:
-          address: redis:6379
-        health_port: 8090
-        sip_port: 5060
-        rtp_port: 20000-20063
-        use_external_ip: ${SIP_USE_EXTERNAL_IP:-false}
-        nat_1_to_1_ip: "${SIP_ADVERTISED_IP:-}"
-        media_nat_1_to_1_ip: "${SIP_ADVERTISED_MEDIA_IP:-}"
-        hide_inbound_port: true
-        logging:
-          level: warn
-    ports:
-      - '${SIP_BIND_ADDRESS:-127.0.0.1}:5060:5060/udp'
-      - '${SIP_BIND_ADDRESS:-127.0.0.1}:5060:5060/tcp'
-      - '${SIP_BIND_ADDRESS:-127.0.0.1}:20000-20063:20000-20063/udp'
-    depends_on:
-      livekit:
-        condition: service_healthy
-    healthcheck:
-      test: [CMD, /busybox, wget, -q, -O, /dev/null, 'http://127.0.0.1:8090/']
-      interval: 5s
-      timeout: 2s
-      retries: 10
-    restart: unless-stopped
-
-  voice-agent:
-    profiles: [voice]
-    networks: [voice]
-    build: ./voice-agent
-    init: true
+    <<: *service
     stop_grace_period: 30s
     environment:
-      LIVEKIT_URL: ws://livekit:7880
-      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
-      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
-      VOICE_CONTROL_URL: http://api:8081
-      AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY:-}
-      AZURE_SPEECH_REGION: ${AZURE_SPEECH_REGION:-}
-      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
-      VOICE_OPENROUTER_API_KEY: ${VOICE_OPENROUTER_API_KEY:-}
-      OTEL_SDK_DISABLED: 'true'
+      <<: [*runtime, *outbound]
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_PROJECT_ID: ${OPENAI_PROJECT_ID:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
+      OPENROUTER_MAX_PROMPT_PRICE: ${OPENROUTER_MAX_PROMPT_PRICE:-}
+      OPENROUTER_MAX_COMPLETION_PRICE: ${OPENROUTER_MAX_COMPLETION_PRICE:-}
+      SIP_PROVIDER_URL: ${SIP_PROVIDER_URL:-}
+      SIP_CALLER_NUMBER: ${SIP_CALLER_NUMBER:-}
+      SIP_USERNAME: ${SIP_USERNAME:-}
+      SIP_PASSWORD: ${SIP_PASSWORD:-}
+      OUTBOUND_LIVE_BUDGET_CENTS: ${OUTBOUND_LIVE_BUDGET_CENTS:-}
+      OUTBOUND_LIVE_RESERVATION_CENTS: ${OUTBOUND_LIVE_RESERVATION_CENTS:-}
+    command: ["node", "dist/apps/worker/src/index.js"]
     depends_on:
-      api:
-        condition: service_healthy
-      livekit:
-        condition: service_healthy
-    healthcheck:
-      test: [CMD, python, -c, 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8082/", timeout=2).close()']
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    restart: unless-stopped
-
+      migrate:
+        condition: service_completed_successfully
 volumes:
-  postgres_data:
-  codex_state:
-  livekit_redis_data:
-
-networks:
-  voice:
-  livekit_backplane:
-    internal: true
+  database:
