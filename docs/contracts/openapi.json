@@ -11,6 +11,25 @@
     }
   ],
   "paths": {
+    "/webhooks/openai-live": {
+      "post": {
+        "operationId": "receiveLiveWebhook",
+        "description": "Verify a Standard Webhooks signature over the original request body and submit a single SIP admission decision. Available when signed ingress is configured.",
+        "security": [],
+        "parameters": [
+          { "name": "webhook-id", "in": "header", "required": true, "schema": { "type": "string" } },
+          { "name": "webhook-timestamp", "in": "header", "required": true, "schema": { "type": "string", "pattern": "^[0-9]+$" } },
+          { "name": "webhook-signature", "in": "header", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+        "responses": {
+          "204": { "description": "Signed delivery handled or ignored" },
+          "400": { "description": "Invalid webhook signature, timestamp or envelope" },
+          "404": { "description": "Signed ingress is unconfigured" },
+          "500": { "description": "Ingress persistence unavailable" }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "operationId": "getLiveness",

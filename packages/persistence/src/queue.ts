@@ -132,6 +132,7 @@ export async function startQueueWorker(
 	logger: Logger,
 	localTest: boolean,
 	live?: LiveWorker,
+	inbound?: { readonly enabled: boolean; recover(): Promise<void> },
 ) {
 	const queue = new PgBoss({
 		connectionString: url,
@@ -149,12 +150,14 @@ export async function startQueueWorker(
 		busy = (async () => {
 			await dispatchOutbox(db, queue);
 			await live?.recover();
-			if (localTest || live) {
+			await inbound?.recover();
+			if (localTest || live || inbound?.enabled) {
 				await db
 					.insert(workers)
 					.values({
 						id: workerId,
-						mode: live ? "live-test" : "local-test",
+						mode: live || inbound?.enabled ? "live-test" : "local-test",
+						inbound: inbound?.enabled ?? false,
 						heartbeatAt: new Date(),
 					})
 					.onConflictDoUpdate({

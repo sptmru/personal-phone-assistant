@@ -25,6 +25,7 @@ import {
 	callAttempts,
 	delegations,
 	inbox,
+	inboundCalls,
 	operations,
 	outbox,
 	reasoningSessions,
@@ -199,7 +200,7 @@ export class OutboundStore {
 			const [budget] = (
 				await tx.execute<{ allocated: number; active: boolean }>(sql`
 				select coalesce(sum(estimate_cents), 0)::float8 as allocated,
-					coalesce(bool_or(active_slot is not null), false) as active
+					(coalesce(bool_or(active_slot is not null), false) or exists (select 1 from ${inboundCalls} where active_slot is not null)) as active
 					from operations where type = ${liveType}
 			`)
 			).rows;

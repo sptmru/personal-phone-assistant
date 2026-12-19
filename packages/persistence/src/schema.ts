@@ -158,6 +158,7 @@ export const operations = pgTable(
 export const workers = pgTable("worker_readiness", {
 	id: uuid("id").primaryKey(),
 	mode: text("mode").$type<ExecutionMode>().notNull().default("local-test"),
+	inbound: boolean("inbound").notNull().default(false),
 	heartbeatAt: time("heartbeat_at").notNull(),
 });
 
@@ -237,3 +238,20 @@ export const delegations = pgTable(
 		index("delegations_task").on(table.taskId),
 	],
 );
+
+export const inboundCalls = pgTable("inbound_calls", {
+	sessionId: text("session_id").primaryKey(),
+	action: text("action").$type<"accept" | "reject">().notNull(),
+	state: text("state")
+		.$type<"SUBMITTING" | "APPLIED" | "FAILED" | "UNKNOWN" | "CLOSED">()
+		.notNull(),
+	reason: text("reason").notNull(),
+	did: text("did"),
+	caller: text("caller"),
+	trunk: text("trunk"),
+	mode: text("mode").$type<"assistant" | "task" | "owner">(),
+	window: text("test_window"),
+	activeSlot: integer("active_slot").unique(),
+	stopAt: time("stop_at"),
+	createdAt: time("created_at").notNull().defaultNow(),
+});

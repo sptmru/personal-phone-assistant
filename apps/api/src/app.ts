@@ -22,6 +22,7 @@ import {
 	taskView,
 	transcriptView,
 } from "./contracts.js";
+import { registerInbound } from "./inbound.js";
 import { registerMcp } from "./mcp.js";
 import {
 	createCanonicalTask,
@@ -36,7 +37,11 @@ const page = z.strictObject({
 const idempotency = z.string().trim().min(1).max(120).optional();
 const callIds = taskId.extend({ callId: z.uuid() });
 
-export async function buildApi(db: Database, config: Config) {
+export async function buildApi(
+	db: Database,
+	config: Config,
+	inboundFetch?: typeof fetch,
+) {
 	const app = Fastify({
 		logger: { level: config.LOG_LEVEL },
 		logController: new LogController({ disableRequestLogging: true }),
@@ -115,6 +120,8 @@ export async function buildApi(db: Database, config: Config) {
 			correlation_id: request.id,
 		});
 	});
+
+	await registerInbound(app, db, config, inboundFetch);
 
 	app.get("/healthz", async () => ({ status: "ok" }));
 	app.get("/readyz", async (_request, reply) => {

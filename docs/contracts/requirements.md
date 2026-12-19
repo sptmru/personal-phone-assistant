@@ -7,6 +7,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 - [Canonical application and REST boundary](v2.md)
 - [OpenAPI](openapi.json) and [normalized Live observations](live-observations.schema.json)
 - [Phase 2 queue, contract and authorization tests](../../tests/integration/walking.test.ts)
+- [Phase 5 inbound ingress and tests](../runbooks/inbound-smoke.md)
 - [Phase 4 reasoning controls and evidence](../runbooks/reasoning-smoke.md)
 - [Database restore and legacy MCP rehearsal](../runbooks/restore-and-rollback.md)
 - [Phase 3 outbound integration tests](../../tests/integration/outbound.test.ts), [live smoke procedure](../runbooks/outbound-smoke.md) and [live acceptance evidence](../runbooks/outbound-smoke.md#phase-3-live-acceptance)
@@ -32,7 +33,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R15](../../docs/PRD.md) | 3 | validate partial and unknown outcomes |
 | [R16](../../docs/PRD.md) | 3 and 6 | audit and redacted timestamped transcripts |
 | [R17](../../docs/PRD.md) | 3 and 4 | explicit E.164 or approved contact discovery |
-| [R18](../../docs/PRD.md) | 0 and 5 | DID acceptance fixture and routing policy |
+| [R18](../../docs/PRD.md) | 0 and 5 | signed admission tested across concurrent deliveries in [inbound integration](../../tests/integration/inbound.test.ts); application live smoke pending |
 | [R19](../../docs/PRD.md) | 0 and 5 | dummy keypad evidence and real PIN isolation gate |
 | [R20](../../docs/PRD.md) | 5 | inbound secretary use case and disclosure control |
 | [R21](../../docs/PRD.md) | 5 | callback matching and ambiguity |
@@ -65,7 +66,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R48](../../docs/PRD.md) | 3 and 4 | validated result and provenance |
 | [R49](../../docs/PRD.md) | 1 and 2 | OpenAPI and shared application operations |
 | [R50](../../docs/PRD.md) | 2 and 7 | health, readiness and deployment surface |
-| [R51](../../docs/PRD.md) | 1 and 5 | legacy OAuth, REST bearer and signed voice ingress |
+| [R51](../../docs/PRD.md) | 1 and 5 | legacy OAuth and REST bearer; raw signed ingress, stale and altered deliveries tested in [inbound integration](../../tests/integration/inbound.test.ts) |
 | [R52](../../docs/PRD.md) | 2 and 7 | single-owner configuration and scoped identities |
 
 ## Architecture

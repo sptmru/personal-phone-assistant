@@ -1,9 +1,12 @@
 import pino from "pino";
 import { connect } from "../../../packages/persistence/src/db.js";
+import { InboundStore } from "../../../packages/persistence/src/inbound-store.js";
+import { LiveCallControl } from "../../../packages/telephony/src/openai-live.js";
 import { OutboundStore } from "../../../packages/persistence/src/outbound-store.js";
 import { startQueueWorker } from "../../../packages/persistence/src/queue.js";
 import { readConfig } from "../../../packages/shared-kernel/src/config.js";
 import { liveConfig } from "./live-config.js";
+import { LiveInboundWorker } from "./live-inbound.js";
 import { LiveOutboundWorker } from "./live-outbound.js";
 
 const config = readConfig();
@@ -25,6 +28,16 @@ try {
 				logger,
 				live.backends,
 			),
+		config.OPENAI_API_KEY
+			? new LiveInboundWorker(
+					new InboundStore(database.db),
+					new LiveCallControl({
+						apiKey: config.OPENAI_API_KEY,
+						projectId: config.OPENAI_PROJECT_ID,
+					}),
+					config.ENABLE_INBOUND,
+				)
+			: undefined,
 	);
 	let stopping = false;
 	const stop = async () => {
