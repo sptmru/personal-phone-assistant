@@ -1,0 +1,183 @@
+import { randomUUID } from "node:crypto";
+import fastifyExpress from "@fastify/express";
+import Fastify, { type FastifyRequest, LogController } from "fastify";
+import { sql } from "drizzle-orm";
+import { z } from "zod";
+import openapi from "../../../docs/contracts/openapi.json" with {
+	type: "json",
+};
+import { authenticator } from "../../../packages/authorization/src/access.js";
+import { OwnerOAuth } from "../../../packages/authorization/src/owner-oauth.js";
+import type { Database } from "../../../packages/persistence/src/db.js";
+import { PostgresTasks } from "../../../packages/persistence/src/task-store.js";
+import type { Config } from "../../../packages/shared-kernel/src/config.js";
+import { AppError } from "../../../packages/shared-kernel/src/errors.js";
+import { Tasks } from "../../../packages/task-management/src/service.js";
+import { taskStates } from "../../../packages/task-management/src/task.js";
+import { createTask, resultView, taskId, taskView } from "./contracts.js";
+import { registerMcp } from "./mcp.js";
+import { createCanonicalTask, listCanonicalTasks } from "./use-cases.js";
+
+const page = z.strictObject({
+	limit: z.coerce.number().int().min(1).max(100).default(50),
+	cursor: z.string().max(512).optional(),
+});
+const idempotency = z.string().trim().min(1).max(120).optional();
+
+export async function buildApi(db: Database, config: Config) {
+	const app = Fastify({
+		logger: { level: config.LOG_LEVEL },
+		logController: new LogController({ disableRequestLogging: true }),
+		genReqId: () => randomUUID(),
+		bodyLimit: 64_000,
+	});
+	const store = new PostgresTasks(db);
+	const tasks = new Tasks(store, {
+		enabled: config.ENABLE_OUTBOUND,
+		allowedNumbers: config.OUTBOUND_ALLOWED_NUMBERS,
+	});
+	const owner =
+		config.MCP_PUBLIC_URL && config.MCP_OAUTH_APPROVAL_HASH
+			? new OwnerOAuth(
+					db,
+					config.MCP_PUBLIC_URL,
+					config.MCP_OAUTH_APPROVAL_HASH,
+				)
+			: undefined;
+	const authenticate = authenticator(config, owner);
+	if (owner) {
+		await app.register(fastifyExpress);
+		app.use(owner.middleware());
+	}
+	registerMcp(
+		app,
+		tasks,
+		authenticate,
+		config,
+		owner?.issuer.href ?? config.MCP_OAUTH_ISSUER,
+	);
+
+	async function actor(request: FastifyRequest) {
+		const identity = await authenticate(request.headers.authorization);
+		if (!identity) throw new AppError("UNAUTHORIZED", 401, "Unauthorized");
+		return identity;
+	}
+
+	app.setErrorHandler((error, request, reply) => {
+		if (error instanceof AppError) {
+			if (error.statusCode === 401) reply.header("WWW-Authenticate", "Bearer");
+			return reply.code(error.statusCode).send({
+				code: error.code,
+				message: error.message,
+				correlation_id: request.id,
+			});
+		}
+		if (error instanceof z.ZodError) {
+			return reply.code(400).send({
+				code: "INVALID_REQUEST",
+				message: "Invalid request.",
+				correlation_id: request.id,
+			});
+		}
+		const status = (error as { statusCode?: number }).statusCode ?? 500;
+		if (status >= 400 && status < 500) {
+			return reply.code(status).send({
+				code: "INVALID_REQUEST",
+				message: "Invalid request.",
+				correlation_id: request.id,
+			});
+		}
+		request.log.error(
+			{ errorType: error instanceof Error ? error.name : "unknown" },
+			"Request failed",
+		);
+		return reply.code(500).send({
+			code: "SERVICE_UNAVAILABLE",
+			message: "Service unavailable.",
+			correlation_id: request.id,
+		});
+	});
+
+	app.get("/healthz", async () => ({ status: "ok" }));
+	app.get("/readyz", async (_request, reply) => {
+		try {
+			const control = await db.execute<{ ready: boolean }>(sql`
+        select exists (select 1 from pgboss.queue where name = 'task-execution')
+          and exists (select 1 from worker_readiness where heartbeat_at > now() - interval '10 seconds') ready`);
+			if (config.APP_MODE === "local-test" && control.rows[0]?.ready)
+				return { status: "ok" };
+		} catch {
+			/* Missing migration or database. */
+		}
+		return reply.code(503).send({ status: "unavailable" });
+	});
+	app.get("/openapi.json", async () => openapi);
+	app.get("/metrics", async (_request, reply) => {
+		const { rows: counts } = await db.execute<{
+			state: string;
+			count: string;
+		}>(sql`select state, count(*)::text from tasks group by state`);
+		const { rows: backlog } = await db.execute<{ count: string }>(
+			sql`select count(*)::text from outbox where dispatched_at is null`,
+		);
+		const byStatus = new Map(counts.map(({ state, count }) => [state, count]));
+		return reply
+			.type("text/plain; version=0.0.4; charset=utf-8")
+			.send(
+				[
+					"# TYPE ppa_tasks gauge",
+					...taskStates.map(
+						(state) =>
+							`ppa_tasks{status="${state}"} ${byStatus.get(state) ?? 0}`,
+					),
+					"# TYPE ppa_task_dispatch_backlog gauge",
+					`ppa_task_dispatch_backlog ${backlog[0]?.count ?? 0}`,
+					"",
+				].join("\n"),
+			);
+	});
+
+	app.post("/v2/tasks", async (request, reply) => {
+		const identity = await actor(request);
+		const task = await createCanonicalTask(
+			tasks,
+			identity,
+			createTask.parse(request.body),
+			idempotency.parse(request.headers["idempotency-key"]),
+		);
+		return reply
+			.code(202)
+			.header("Location", `/v2/tasks/${task.id}`)
+			.send({ task_id: task.id, status: task.state });
+	});
+	app.get("/v2/tasks", async (request) => {
+		const identity = await actor(request);
+		const { limit, cursor } = page.parse(request.query);
+		return listCanonicalTasks(tasks, identity, limit, cursor);
+	});
+	app.get("/v2/tasks/:taskId", async (request) => {
+		const identity = await actor(request);
+		const { task, attempts } = await tasks.inspect(
+			identity,
+			taskId.parse(request.params).taskId,
+		);
+		return taskView(task, attempts);
+	});
+	app.get("/v2/tasks/:taskId/result", async (request) => {
+		const identity = await actor(request);
+		const { task, attempts } = await tasks.inspect(
+			identity,
+			taskId.parse(request.params).taskId,
+		);
+		return resultView(task, attempts);
+	});
+	app.post("/v2/tasks/:taskId/cancel", async (request) => {
+		const identity = await actor(request);
+		const task = await tasks.cancel(
+			identity,
+			taskId.parse(request.params).taskId,
+		);
+		return taskView(task, await store.attempts(task.id));
+	});
+	return app;
+}

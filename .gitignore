@@ -1,6 +1,8 @@
 node_modules
 dist/
 coverage/
+.local-npm-cache/
+.local-tools/
 .env
 .env.*
 !.env.example

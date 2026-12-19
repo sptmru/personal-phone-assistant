@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+node_modules
+**/node_modules
+.local-tools
+.local-npm-cache
+dist
+coverage
+spikes
+tests

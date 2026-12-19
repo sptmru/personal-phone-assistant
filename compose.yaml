@@ -1,0 +1,66 @@
+x-service: &service
+  image: ppa-v2:local
+  build: .
+  init: true
+  environment: &runtime
+    DATABASE_URL: postgresql://ppa:${POSTGRES_PASSWORD:?Set a URL-safe POSTGRES_PASSWORD}@postgres:5432/ppa
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+
+x-outbound: &outbound
+  APP_MODE: ${APP_MODE:-disabled}
+  ENABLE_OUTBOUND: ${ENABLE_OUTBOUND:-false}
+  OUTBOUND_ALLOWED_NUMBERS: ${OUTBOUND_ALLOWED_NUMBERS:-[]}
+  OUTBOUND_MAX_DURATION_SECONDS: ${OUTBOUND_MAX_DURATION_SECONDS:-120}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ppa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a URL-safe POSTGRES_PASSWORD}
+      POSTGRES_DB: ppa
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "ppa", "-d", "ppa"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  migrate:
+    <<: *service
+    command: ["node", "dist/packages/persistence/src/migrate.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    <<: *service
+    environment:
+      <<: [*runtime, *outbound]
+      MCP_CLIENTS: ${MCP_CLIENTS:-[]}
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
+      MCP_OAUTH_APPROVAL_HASH: ${MCP_OAUTH_APPROVAL_HASH:-}
+      MCP_OAUTH_ISSUER: ${MCP_OAUTH_ISSUER:-}
+      MCP_OAUTH_JWKS_URL: ${MCP_OAUTH_JWKS_URL:-}
+      MCP_OAUTH_OWNER_SUB: ${MCP_OAUTH_OWNER_SUB:-}
+      MCP_OAUTH_CLIENT_IDS: ${MCP_OAUTH_CLIENT_IDS:-[]}
+      HTTP_HOST: 0.0.0.0
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${PPA_HTTP_PORT:-18080}:8080"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  worker:
+    <<: *service
+    environment:
+      <<: [*runtime, *outbound]
+    command: ["node", "dist/apps/worker/src/index.js"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+volumes:
+  database:
