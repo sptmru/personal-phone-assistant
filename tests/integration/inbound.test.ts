@@ -1,3 +1,7 @@
+import { Webhook } from "standardwebhooks";
+import { Notifications } from "../../apps/worker/src/notifications.js";
+import { NotificationStore } from "../../packages/persistence/src/notification-store.js";
+import { Retention } from "../../packages/persistence/src/retention.js";
 import { startQueueWorker } from "../../packages/persistence/src/queue.js";
 import { OwnerReasoningTasks } from "../../packages/persistence/src/task-store.js";
 import { once } from "node:events";
@@ -24,6 +28,7 @@ import {
 	inbox,
 	operations,
 	tasks,
+	taskEvents,
 	workers,
 } from "../../packages/persistence/src/schema.js";
 import { readConfig } from "../../packages/shared-kernel/src/config.js";
@@ -657,3 +662,155 @@ test("a transcript during acknowledged keypad capture aborts the owner session",
 	ownerConversation("isolation-fault"));
 test("verification-only owner route closes after a valid dummy PIN without opening a reasoning task", () =>
 	ownerConversation("verify-only"));
+
+test("signed notification retries keep a stable event ID and disclose no task content", async () => {
+	const id = "12345678-1000-4000-8000-000000000001";
+	await callbackTask(id, caller, true);
+	const [{ id: eventId }] = await database.db
+		.insert(taskEvents)
+		.values({
+			taskId: id,
+			type: "TASK_STATE_CHANGED",
+			state: "COMPLETED",
+			reason: "INBOUND_MESSAGE_CAPTURED",
+		})
+		.returning();
+	let now = new Date();
+	const older = new Date(now.getTime() - 60_000);
+	const send = provider();
+	send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+	const signingSecret = `whsec_${secret.toString("base64")}`;
+	const store = new NotificationStore(database.db);
+	const a = new Notifications(
+		store,
+		signingSecret,
+		"https://webhook.fixture.invalid",
+		older,
+		send,
+		() => now,
+	);
+	const b = new Notifications(
+		store,
+		signingSecret,
+		"https://webhook.fixture.invalid",
+		older,
+		send,
+		() => now,
+	);
+	await Promise.all([a.pump(), b.pump()]);
+	expect(send).toHaveBeenCalledTimes(1);
+	await a.pump();
+	expect(send).toHaveBeenCalledTimes(1);
+	now = new Date(now.getTime() + 5_000);
+	await Promise.all([a.pump(), b.pump()]);
+	await b.pump();
+	expect(send).toHaveBeenCalledTimes(2);
+	for (const [, request] of send.mock.calls) {
+		const headers = request?.headers as Record<string, string>;
+		const event = new Webhook(signingSecret).verify(
+			String(request?.body),
+			headers,
+		);
+		expect(headers["webhook-id"]).toBe(eventId);
+		expect(event).toEqual({
+			id: eventId,
+			type: "inbound.message",
+			schema_version: 1,
+			occurred_at: expect.any(String),
+			data: { task_id: id, status: "COMPLETED" },
+		});
+	}
+});
+
+test("content deletion requires a finished call, erases the task, and preserves a SIP replay tombstone", async () => {
+	const id = await runInboundConversation(
+		"assistant",
+		"Please erase this fixture message.",
+	);
+	assert(id);
+	const retention = new Retention(database.db);
+	await database.db
+		.update(inboundCalls)
+		.set({ activeSlot: 1 })
+		.where(eq(inboundCalls.taskId, id));
+	expect(await retention.deleteTask(id)).toBe("active");
+	await database.db
+		.update(inboundCalls)
+		.set({ activeSlot: null })
+		.where(eq(inboundCalls.taskId, id));
+	expect(await retention.deleteTask(id)).toBe("deleted");
+	expect(await database.db.select().from(tasks)).toEqual([]);
+	expect(await database.db.select().from(callAttempts)).toEqual([]);
+	expect(await database.db.select().from(taskEvents)).toEqual([]);
+	const [remaining] = await database.db.select().from(inboundCalls);
+	expect(remaining).toMatchObject({
+		sessionId: "live_message",
+		caller: null,
+		did: null,
+		taskId: null,
+		segments: null,
+	});
+	const send = provider();
+	const api = await buildApi(database.db, config(), send);
+	try {
+		expect(
+			(
+				await api.inject(
+					signed(fixture("live_message", "evt_after_delete"), "fresh_delivery"),
+				)
+			).statusCode,
+		).toBe(204);
+		expect(send).not.toHaveBeenCalled();
+	} finally {
+		await api.close();
+	}
+});
+
+test("uncertain decision cleanup is fenced across workers and retains the slot for operator evidence", async () => {
+	await ready();
+	const sessionId = "live_operator_review";
+	const api = await buildApi(
+		database.db,
+		config(),
+		provider(() => Promise.reject(new Error("fixture timeout"))),
+	);
+	const a = new InboundStore(database.db);
+	const b = new InboundStore(database.db);
+	try {
+		await api.inject(signed(fixture(sessionId, "evt_operator_review")));
+		const evidence = {
+			source: "carrier-cdr" as const,
+			reference: "fixture-ended-cdr",
+		};
+		expect(await a.confirmEnded(sessionId, evidence)).toBe(false);
+		await database.db
+			.update(inboundCalls)
+			.set({ stopAt: new Date(0) })
+			.where(eq(inboundCalls.sessionId, sessionId));
+		const now = Date.now();
+		const initial = await Promise.all([
+			a.claimCleanup(sessionId, new Date(now)),
+			b.claimCleanup(sessionId, new Date(now)),
+		]);
+		expect(initial.sort()).toEqual([false, true]);
+		for (const seconds of [6, 17, 38])
+			expect(
+				await a.claimCleanup(sessionId, new Date(now + seconds * 1000)),
+			).toBe(true);
+		expect(await b.claimCleanup(sessionId, new Date(now + 100_000))).toBe(
+			false,
+		);
+		expect(await a.unresolved()).toEqual([
+			expect.objectContaining({
+				session_id: sessionId,
+				decision_state: "UNKNOWN",
+				cleanup_attempts: 4,
+			}),
+		]);
+		expect(await a.confirmEnded(sessionId, evidence)).toBe(true);
+		expect(await b.confirmEnded(sessionId, evidence)).toBe(false);
+		expect(await a.unresolved()).toEqual([]);
+	} finally {
+		await api.close();
+	}
+});

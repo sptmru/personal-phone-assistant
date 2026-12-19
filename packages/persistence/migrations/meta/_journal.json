@@ -57,6 +57,20 @@
       "when": 1797647065295,
       "tag": "0007_supervised_call_approval",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797647344778,
+      "tag": "0008_signed_owner_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797647521021,
+      "tag": "0009_inbound_cleanup_fencing",
+      "breakpoints": true
     }
   ]
 }

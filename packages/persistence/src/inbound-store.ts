@@ -1,11 +1,11 @@
-import { and, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type {
 	InboundDecision,
 	IncomingCall,
 } from "../../telephony/src/inbound.js";
 import type { Observation } from "../../telephony/src/outbound.js";
 import { publishInboundMessage, scheduleOwnerReasoning } from "./task-store.js";
-import type { Database } from "./db.js";
+import type { Database, Transaction } from "./db.js";
 import { inboundCalls, inbox, operations, workers } from "./schema.js";
 
 export type InboundLimits = {
@@ -14,6 +14,7 @@ export type InboundLimits = {
 	durationSeconds: number;
 };
 type DecisionState = "APPLIED" | "FAILED" | "UNKNOWN";
+const maxCleanupAttempts = 4;
 
 export class InboundStore {
 	constructor(private readonly db: Database) {}
@@ -154,6 +155,69 @@ export class InboundStore {
 			);
 	}
 
+	async claimCleanup(sessionId: string, now: Date) {
+		const [claimed] = await this.db
+			.update(inboundCalls)
+			.set({
+				cleanupAttempts: sql`${inboundCalls.cleanupAttempts} + 1`,
+				nextCleanupAt: sql`${now.toISOString()}::timestamptz + interval '5 seconds' * power(2, ${inboundCalls.cleanupAttempts})`,
+			})
+			.where(
+				and(
+					eq(inboundCalls.sessionId, sessionId),
+					isNotNull(inboundCalls.activeSlot),
+					lt(inboundCalls.cleanupAttempts, maxCleanupAttempts),
+					or(
+						isNull(inboundCalls.nextCleanupAt),
+						lte(inboundCalls.nextCleanupAt, now),
+					),
+				),
+			)
+			.returning({ id: inboundCalls.sessionId });
+		return !!claimed;
+	}
+
+	unresolved(now = new Date()) {
+		return this.db
+			.select({
+				session_id: inboundCalls.sessionId,
+				decision_state: inboundCalls.state,
+				deadline: inboundCalls.stopAt,
+				cleanup_attempts: inboundCalls.cleanupAttempts,
+			})
+			.from(inboundCalls)
+			.where(
+				and(isNotNull(inboundCalls.activeSlot), lte(inboundCalls.stopAt, now)),
+			);
+	}
+
+	confirmEnded(
+		sessionId: string,
+		evidence: {
+			source: "provider-finalization" | "carrier-cdr";
+			reference: string;
+		},
+	) {
+		return this.db.transaction(async (tx) => {
+			const [call] = await tx
+				.select()
+				.from(inboundCalls)
+				.where(eq(inboundCalls.sessionId, sessionId))
+				.for("update");
+			if (!call?.activeSlot || !call.stopAt || call.stopAt > new Date())
+				return false;
+			await tx
+				.insert(inbox)
+				.values({
+					provider: "operator-inbound",
+					eventKey: sessionId,
+					observation: evidence,
+				});
+			await this.complete(tx, call, true, null);
+			return true;
+		});
+	}
+
 	async claim(now: Date, ownerEnabled: boolean) {
 		const [call] = await this.db
 			.update(inboundCalls)
@@ -254,28 +318,37 @@ export class InboundStore {
 				.from(inboundCalls)
 				.where(eq(inboundCalls.sessionId, sessionId))
 				.for("update");
-			if (!call?.activeSlot) return;
-			const taskId =
-				call.state === "APPLIED" &&
-				(call.mode === "assistant" || call.mode === "task")
-					? await publishInboundMessage(tx, {
-							sessionId,
-							caller: call.caller,
-							mode: call.mode,
-							startedAt: call.createdAt,
-							endedAt: new Date(),
-							segments: call.segments ?? [],
-							observationGap:
-								observationGap ||
-								!call.observingSince ||
-								(call.segments?.length ?? 0) >= 128,
-							usageSeconds,
-						})
-					: call.taskId;
-			await tx
-				.update(inboundCalls)
-				.set({ state: "CLOSED", activeSlot: null, segments: null, taskId })
-				.where(eq(inboundCalls.sessionId, sessionId));
+			if (call?.activeSlot)
+				await this.complete(tx, call, observationGap, usageSeconds);
 		});
+	}
+
+	private async complete(
+		tx: Transaction,
+		call: typeof inboundCalls.$inferSelect,
+		observationGap: boolean,
+		usageSeconds: number | null,
+	) {
+		const taskId =
+			call.state === "APPLIED" &&
+			(call.mode === "assistant" || call.mode === "task")
+				? await publishInboundMessage(tx, {
+						sessionId: call.sessionId,
+						caller: call.caller,
+						mode: call.mode,
+						startedAt: call.createdAt,
+						endedAt: new Date(),
+						segments: call.segments ?? [],
+						observationGap:
+							observationGap ||
+							!call.observingSince ||
+							(call.segments?.length ?? 0) >= 128,
+						usageSeconds,
+					})
+				: call.taskId;
+		await tx
+			.update(inboundCalls)
+			.set({ state: "CLOSED", activeSlot: null, segments: null, taskId })
+			.where(eq(inboundCalls.sessionId, call.sessionId));
 	}
 }

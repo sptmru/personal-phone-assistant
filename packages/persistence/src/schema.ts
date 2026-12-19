@@ -262,6 +262,8 @@ export const inboundCalls = pgTable("inbound_calls", {
 	window: text("test_window"),
 	activeSlot: integer("active_slot").unique(),
 	stopAt: time("stop_at"),
+	cleanupAttempts: integer("cleanup_attempts").notNull().default(0),
+	nextCleanupAt: time("next_cleanup_at"),
 	observingSince: time("observing_since"),
 	ownerVerifiedAt: time("owner_verified_at"),
 	segments: jsonb("segments").$type<CallAttempt["segments"]>(),
@@ -285,3 +287,13 @@ export const pendingActions = pgTable(
 	},
 	(table) => [index("pending_actions_expiry").on(table.state, table.expiresAt)],
 );
+
+export const notificationDeliveries = pgTable("notification_deliveries", {
+	eventId: uuid("event_id")
+		.primaryKey()
+		.references(() => taskEvents.id, { onDelete: "cascade" }),
+	attempts: integer("attempts").notNull(),
+	lease: uuid("lease").notNull(),
+	nextAt: time("next_at").notNull(),
+	deliveredAt: time("delivered_at"),
+});

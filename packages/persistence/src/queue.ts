@@ -1,3 +1,4 @@
+import { Retention } from "./retention.js";
 import { randomUUID } from "node:crypto";
 import { eq, isNull, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
@@ -39,17 +40,23 @@ export async function migrateDatabase(url: string) {
 			retryLimit: 5,
 			retryBackoff: true,
 			retryDelay: 1,
+			deleteAfterSeconds: 604_800,
 		});
 		await queue.createQueue(liveQueue, {
 			retryLimit: 10,
 			retryDelay: 3,
 			expireInSeconds: 300,
+			deleteAfterSeconds: 604_800,
 		});
 		await queue.createQueue(ownerQueue, {
 			retryLimit: 2,
 			retryDelay: 3,
 			expireInSeconds: 240,
+			deleteAfterSeconds: 604_800,
 		});
+		for (const name of [taskQueue, liveQueue, ownerQueue]) {
+			await queue.updateQueue(name, { deleteAfterSeconds: 604_800 });
+		}
 	} finally {
 		await queue.stop();
 		await database.close();
@@ -151,6 +158,7 @@ export async function startQueueWorker(
 		readonly ownerReasoningEnabled: boolean;
 		runOwner(job: TaskJob): Promise<void>;
 	},
+	providerRetentionDays = 30,
 ) {
 	const queue = new PgBoss({
 		connectionString: url,
@@ -163,11 +171,20 @@ export async function startQueueWorker(
 	await queue.start();
 	const workerId = randomUUID();
 	const pending = new PendingActions(db);
+	const retention = new Retention(db);
+	let nextPrune = 0;
 	let busy: Promise<void> | undefined;
 	async function pump() {
 		if (busy) return busy;
 		busy = (async () => {
-			await pending.expire(new Date());
+			const now = Date.now();
+			if (now >= nextPrune) {
+				nextPrune = now + 60 * 60 * 1000;
+				await retention
+					.pruneEvents(new Date(now - providerRetentionDays * 86_400_000))
+					.catch(() => logger.warn("Provider event retention sweep failed"));
+			}
+			await pending.expire(new Date(now));
 			await dispatchOutbox(db, queue);
 			await live?.recover();
 			await inbound?.recover();

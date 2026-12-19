@@ -277,6 +277,7 @@ export class CodexBackend implements ReasoningBackend {
 			"Answer the authenticated owner's reasoning question without tools. Do not claim to have executed any action. Reply in the owner's language. If more information is required, say what is missing.",
 			null,
 			signal,
+			true,
 		);
 		return z
 			.strictObject({ answer: z.string().trim().min(1).max(4000) })
@@ -290,6 +291,7 @@ export class CodexBackend implements ReasoningBackend {
 		instructions: string,
 		checkpoint: string | null,
 		signal: AbortSignal,
+		ephemeral = false,
 	) {
 		if (this.running)
 			throw new Error("Codex executor is already running a turn");
@@ -339,7 +341,7 @@ export class CodexBackend implements ReasoningBackend {
 					const started = thread.parse(
 						await rpc.request(
 							"thread/start",
-							{ ...options, ephemeral: false },
+							{ ...options, ephemeral },
 							signal,
 						),
 					);

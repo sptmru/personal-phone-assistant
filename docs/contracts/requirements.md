@@ -61,7 +61,7 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R43](../../docs/PRD.md) | 1 and 6 | configuration narrowing and durable policy |
 | [R44](../../docs/PRD.md) | 4 and 6 | permission checks with least privilege |
 | [R45](../../docs/PRD.md) | 4 and 6 | exact dial approval, wrong client, concurrent approval, decline, expiry, cancellation and changed policy verified in [outbound integration](../../tests/integration/outbound.test.ts) |
-| [R46](../../docs/PRD.md) | 6 | signed notifications and canonical polling |
+| [R46](../../docs/PRD.md) | 6 | signed status-only notifications, concurrent claims and stable-ID retries verified locally; canonical MCP and REST polling |
 | [R47](../../docs/PRD.md) | 3 and 6 | active cancel, hangup and reconciliation |
 | [R48](../../docs/PRD.md) | 3 and 4 | validated result and provenance |
 | [R49](../../docs/PRD.md) | 1 and 2 | OpenAPI and shared application operations |
@@ -78,12 +78,12 @@ Phase 0 passed its core live feasibility checks with owner-approved follow-ups. 
 | [R55](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | durable queue and deadline jobs |
 | [R56](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | intent, idempotency and single external submission |
 | [R57](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | signed inbox and transaction outbox |
-| [R58](../../docs/architecture/ARCHITECTURE.md) | 3 and 6 | bounded recovery, fencing and event gaps |
+| [R58](../../docs/architecture/ARCHITECTURE.md) | 3 and 6 | bounded inbound cleanup, operator evidence, outbound restart and observation gaps covered by integration tests |
 | [R59](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | capacity race and lock ownership |
 | [R60](../../docs/architecture/ARCHITECTURE.md) | 3 and 6 | typed failure classification and retry decisions |
 | [R61](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | health, trace identifiers and bounded telemetry |
 | [R62](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | secret references, ingress and redaction |
-| [R63](../../docs/architecture/ARCHITECTURE.md) | 6 | retention, deletion and backup behavior |
+| [R63](../../docs/architecture/ARCHITECTURE.md) | 6 | 30-day provider receipt retention, bounded queue cleanup and terminal-task deletion with SIP replay tombstones; [restore procedure](../runbooks/restore-and-rollback.md) |
 | [R64](../../docs/architecture/ARCHITECTURE.md) | 4 and 5 | caller input provenance and runtime guards |
 | [R65](../../docs/architecture/ARCHITECTURE.md) | 0, 4 and 5 | real isolated App Server, audible Codex result and empty allowlist on resumed thread verified; broader owner scope pending |
 | [R66](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | reserve estimated cost, reconcile usage |

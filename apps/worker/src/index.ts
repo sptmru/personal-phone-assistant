@@ -1,3 +1,5 @@
+import { Notifications } from "./notifications.js";
+import { NotificationStore } from "../../../packages/persistence/src/notification-store.js";
 import pino from "pino";
 import { connect } from "../../../packages/persistence/src/db.js";
 import { OwnerReasoningTasks } from "../../../packages/persistence/src/task-store.js";
@@ -53,12 +55,38 @@ try {
 						: undefined,
 				)
 			: undefined,
+		config.PROVIDER_EVENT_RETENTION_DAYS,
 	);
+	const notifications =
+		config.APP_MODE === "live-test" &&
+		config.NOTIFICATION_URL &&
+		config.NOTIFICATION_SECRET &&
+		config.NOTIFICATION_NOT_BEFORE
+			? new Notifications(
+					new NotificationStore(database.db),
+					config.NOTIFICATION_SECRET,
+					config.NOTIFICATION_URL,
+					new Date(config.NOTIFICATION_NOT_BEFORE),
+				)
+			: undefined;
+	let delivering: Promise<void> | undefined;
+	const relay =
+		notifications &&
+		setInterval(() => {
+			delivering ??= notifications
+				.pump()
+				.catch(() => logger.warn("Notification delivery state unavailable"))
+				.finally(() => {
+					delivering = undefined;
+				});
+		}, 1000);
 	let stopping = false;
 	const stop = async () => {
 		if (stopping) return;
 		stopping = true;
 		try {
+			clearInterval(relay);
+			await delivering;
 			await worker.stop();
 		} catch {
 			logger.error("Worker shutdown failed");

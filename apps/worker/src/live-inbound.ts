@@ -64,8 +64,7 @@ export class LiveInboundWorker {
 
 	async recover() {
 		for (const { sessionId } of await this.store.expired(new Date())) {
-			if (await this.provider.hangup(sessionId))
-				await this.store.close(sessionId);
+			await this.cleanup(sessionId);
 		}
 		if (!this.enabled || this.active || this.stopping.signal.aborted) return;
 		const call = await this.store.claim(new Date(), this.ownerEnabled);
@@ -177,7 +176,12 @@ export class LiveInboundWorker {
 					closed.reason === "connection_lost",
 					closed.seconds,
 				);
-			else if (await this.provider.hangup(id)) await this.store.close(id);
+			else await this.cleanup(id);
 		}
+	}
+	private async cleanup(sessionId: string) {
+		if (!(await this.store.claimCleanup(sessionId, new Date()))) return;
+		if (await this.provider.hangup(sessionId))
+			await this.store.close(sessionId);
 	}
 }

@@ -93,6 +93,18 @@ const configSchema = z.object({
 		.min(60)
 		.max(1200)
 		.default(120),
+	PROVIDER_EVENT_RETENTION_DAYS: z.coerce
+		.number()
+		.int()
+		.min(7)
+		.max(365)
+		.default(30),
+	NOTIFICATION_URL: httpsUrl.optional(),
+	NOTIFICATION_SECRET: z
+		.string()
+		.regex(/^whsec_[A-Za-z0-9+/]+={0,2}$/)
+		.optional(),
+	NOTIFICATION_NOT_BEFORE: z.iso.datetime({ offset: true }).optional(),
 	MCP_CLIENTS: json(z.array(client), "[]"),
 	MCP_PUBLIC_URL: httpsUrl
 		.refine((value) => new URL(value).pathname === "/mcp")
@@ -176,6 +188,15 @@ export function readConfig(
 			"Owner reasoning requires a protected inbound owner route and the isolated Codex backend",
 		);
 	}
+	const notification = [
+		config.NOTIFICATION_URL,
+		config.NOTIFICATION_SECRET,
+		config.NOTIFICATION_NOT_BEFORE,
+	];
+	if (notification.some(Boolean) && !notification.every(Boolean))
+		throw new Error(
+			"Notification delivery requires a destination, secret and start timestamp",
+		);
 	const external = [
 		config.MCP_OAUTH_ISSUER,
 		config.MCP_OAUTH_JWKS_URL,
