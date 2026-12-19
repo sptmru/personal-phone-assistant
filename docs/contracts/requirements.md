@@ -1,0 +1,106 @@
+# Requirements and verification
+
+Phase 0 passed its core live feasibility checks with owner-approved follow-ups. Phase 1 freezes contracts and design decisions. Entries for subsequent phases are planned acceptance evidence.
+
+- [Phase 0 live and offline evidence](../../spikes/openai-live-sip/FEASIBILITY.md)
+- [Legacy MCP runtime fixture](legacy-mcp/fixtures.json)
+- [Canonical application and REST boundary](v2.md)
+- [OpenAPI](openapi.json) and [normalized Live observations](live-observations.schema.json)
+
+## Product scope
+
+| Requirement | Evidence phase | Acceptance evidence |
+|---|---|---|
+| [R01](../../docs/PRD.md) | 0 and 3 | Live SIP, observed voice, paid outbound slice |
+| [R02](../../docs/PRD.md) | 0 and 5 | secure Twilio termination and origination, DID routing |
+| [R03](../../docs/PRD.md) | 3 and 4 | native, Codex and OpenRouter mode selection |
+| [R04](../../docs/PRD.md) | 4 | resume reasoning context across calls in one Task |
+| [R05](../../docs/PRD.md) | 1 and 2 | legacy wire fixture and compatibility tests |
+| [R06](../../docs/PRD.md) | 2 and 7 | TypeScript stack, Compose, MCP, REST and HTTPS ingress |
+| [R07](../../docs/PRD.md) | 0 | owner-approved live feasibility and evidence |
+| [R08](../../docs/PRD.md) | 2 | separate Task and Call aggregates |
+| [R09](../../docs/PRD.md) | 4 | multi-contact plan within granted scope |
+| [R10](../../docs/PRD.md) | 2 and 6 | state transitions, cancellation and terminal invariants |
+| [R11](../../docs/PRD.md) | 3 | task objective outcome independent of answered call |
+| [R12](../../docs/PRD.md) | 2 | persisted async task and worker restart |
+| [R13](../../docs/PRD.md) | 4 and 6 | autonomy modes and approvals for new attempts |
+| [R14](../../docs/PRD.md) | 6 | time, attempt and concurrency limits |
+| [R15](../../docs/PRD.md) | 3 | validate partial and unknown outcomes |
+| [R16](../../docs/PRD.md) | 3 and 6 | audit and redacted timestamped transcripts |
+| [R17](../../docs/PRD.md) | 3 and 4 | explicit E.164 or approved contact discovery |
+| [R18](../../docs/PRD.md) | 0 and 5 | DID acceptance fixture and routing policy |
+| [R19](../../docs/PRD.md) | 0 and 5 | dummy keypad evidence and real PIN isolation gate |
+| [R20](../../docs/PRD.md) | 5 | inbound secretary use case and disclosure control |
+| [R21](../../docs/PRD.md) | 5 | callback matching and ambiguity |
+| [R22](../../docs/PRD.md) | 0 and 3 | live DTMF evidence and bounded IVR logic |
+| [R23](../../docs/PRD.md) | 3 | separate transport evidence and call classification |
+| [R24](../../docs/PRD.md) | 3 | voicemail decision policy, controlled fixture |
+| [R25](../../docs/PRD.md) | 3 and 6 | retry classification and uncertain-create fencing |
+| [R26](../../docs/PRD.md) | 3 and 6 | pickup, hold, silence and duration deadline tests |
+| [R27](../../docs/PRD.md) | 5 | conditional carrier REFER with actual target confirmation |
+| [R28](../../docs/PRD.md) | 2 and 6 | cross-worker global and per-task capacity |
+| [R29](../../docs/PRD.md) | 3 and 4 | voice and reasoning responsibilities and action gateway |
+| [R30](../../docs/PRD.md) | 0 and 4 | isolated live Codex, resume and OpenRouter adapter |
+| [R31](../../docs/PRD.md) | 4 | validated plans and permitted disclosure |
+| [R32](../../docs/PRD.md) | 0 and 4 | live delegation, transcript context and correlated commentary |
+| [R33](../../docs/PRD.md) | 4 | soft and hard reasoning deadline tests |
+| [R34](../../docs/PRD.md) | 4 and 6 | checkpoint, cross-call context and safe recovery |
+| [R35](../../docs/PRD.md) | 4 and 5 | capability-filtered MCP and executor isolation |
+| [R36](../../docs/PRD.md) | 5 | authenticated voice-initiated reasoning and continuation |
+| [R37](../../docs/PRD.md) | 4 and 5 | profile schema, policies and overrides |
+| [R38](../../docs/PRD.md) | 0 and 5 | language switching and EN/RU/HY quality |
+| [R39](../../docs/PRD.md) | 4 | scoped external knowledge access |
+| [R40](../../docs/PRD.md) | 4 | configured fallback without escalation |
+| [R41](../../docs/PRD.md) | 1 and 2 | exact legacy MCP fixture and additive v2 tools |
+| [R42](../../docs/PRD.md) | 1 and 4 | canonical objective-only create and plan schema |
+| [R43](../../docs/PRD.md) | 1 and 6 | configuration narrowing and durable policy |
+| [R44](../../docs/PRD.md) | 4 and 6 | permission checks with least privilege |
+| [R45](../../docs/PRD.md) | 4 and 6 | exact pending action approval and consumption |
+| [R46](../../docs/PRD.md) | 6 | signed notifications and canonical polling |
+| [R47](../../docs/PRD.md) | 3 and 6 | active cancel, hangup and reconciliation |
+| [R48](../../docs/PRD.md) | 3 and 4 | validated result and provenance |
+| [R49](../../docs/PRD.md) | 1 and 2 | OpenAPI and shared application operations |
+| [R50](../../docs/PRD.md) | 2 and 7 | health, readiness and deployment surface |
+| [R51](../../docs/PRD.md) | 1 and 5 | legacy OAuth, REST bearer and signed voice ingress |
+| [R52](../../docs/PRD.md) | 2 and 7 | single-owner configuration and scoped identities |
+
+## Architecture
+
+| Requirement | Evidence phase | Acceptance evidence |
+|---|---|---|
+| [R53](../../docs/architecture/ARCHITECTURE.md) | 2 | pinned stack, build and DB queue integration |
+| [R54](../../docs/architecture/ARCHITECTURE.md) | 2 | API and worker composition roots, one image |
+| [R55](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | durable queue and deadline jobs |
+| [R56](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | intent, idempotency and single external submission |
+| [R57](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | signed inbox and transaction outbox |
+| [R58](../../docs/architecture/ARCHITECTURE.md) | 3 and 6 | bounded recovery, fencing and event gaps |
+| [R59](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | capacity race and lock ownership |
+| [R60](../../docs/architecture/ARCHITECTURE.md) | 3 and 6 | typed failure classification and retry decisions |
+| [R61](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | health, trace identifiers and bounded telemetry |
+| [R62](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | secret references, ingress and redaction |
+| [R63](../../docs/architecture/ARCHITECTURE.md) | 6 | retention, deletion and backup behavior |
+| [R64](../../docs/architecture/ARCHITECTURE.md) | 4 and 5 | caller input provenance and runtime guards |
+| [R65](../../docs/architecture/ARCHITECTURE.md) | 0, 4 and 5 | isolated model turn and real allowlist enforcement |
+| [R66](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | reserve estimated cost, reconcile usage |
+| [R67](../../docs/architecture/ARCHITECTURE.md) | 2 and 6 | migration commands and isolated backup restore |
+| [R68](../../docs/architecture/ARCHITECTURE.md) | 1 and 2 | domain context map and dependency rules |
+| [R69](../../docs/architecture/ARCHITECTURE.md) | 1 and 2 | module and aggregate boundaries |
+| [R70](../../docs/architecture/ARCHITECTURE.md) | 1 and 2 | case-specific ports and composition |
+
+## Engineering
+
+| Requirement | Evidence phase | Acceptance evidence |
+|---|---|---|
+| [R71](../../AGENTS.md) | 1 and 7 | preserved specification and canonical repository docs |
+| [R72](../../AGENTS.md) | 1–7 | phase-sized changes, negative evidence and traceability |
+
+## Gates
+
+| Requirement | Evidence phase | Acceptance evidence |
+|---|---|---|
+| [R73](../../docs/IMPLEMENTATION_PLAN.md) | 0–7 | sequential feasibility and delivery gates |
+| [R74](../../docs/IMPLEMENTATION_PLAN.md) | 1–7 | provider, authorization, database and recovery test matrix |
+| [R75](../../docs/IMPLEMENTATION_PLAN.md) | 7 | recorded acceptance checklist |
+| [R76](../../docs/IMPLEMENTATION_PLAN.md) | 1 and 7 | legacy refs, isolated branch and authorized cutover |
+| [R77](../../docs/IMPLEMENTATION_PLAN.md) | 1–7 | per-requirement definition of done |
+| [R78](../../docs/IMPLEMENTATION_PLAN.md) | 0–7 | stop conditions and honest live evidence |

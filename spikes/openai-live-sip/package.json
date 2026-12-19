@@ -1,0 +1,21 @@
+{
+  "name": "ppa-openai-live-sip-spike",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24 <25" },
+  "scripts": {
+    "check": "tsc --ignoreConfig --noEmit --strict --erasableSyntaxOnly --module nodenext --target es2024 --allowImportingTsExtensions *.ts",
+    "test": "node --test spike.test.ts"
+  },
+  "dependencies": {
+    "@openai/codex-sdk": "0.179.0",
+    "standardwebhooks": "1.4.2",
+    "ws": "8.23.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/ws": "8.18.2",
+    "typescript": "7.1.2"
+  }
+}
